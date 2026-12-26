@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Project, Task } from '../../shared/types.ts';
 import { api, useAppState, useLoaded, type AppState } from './api.ts';
 import { NewTaskDialog, ProjectDialog } from './Dialogs.tsx';
-import { Signal, money } from './parts.tsx';
+import { Overview } from './Overview.tsx';
+import { Palette } from './Palette.tsx';
+import { Icon, Mark, Signal, money } from './parts.tsx';
 import { TaskView } from './TaskView.tsx';
 
 const GROUPS: { title: string; has: Task['status'][] }[] = [
@@ -33,26 +35,39 @@ function Welcome({ state }: { state: AppState }) {
     try { await api.addSample(); } catch (e) { setError((e as Error).message); setBusy(false); }
   };
   return (
-    <main className="blank">
-      <Mark />
-      <h1>Several agents, one codebase</h1>
-      <p>Give each agent a task. Every one works in its own copy of your project, and nothing reaches your branch until you approve it.</p>
-      <div className="row">
-        <button className="primary" onClick={() => setOpen(true)}>Open a project</button>
-        <button onClick={sample} disabled={busy}>{busy ? 'Setting up...' : 'Try the sample project'}</button>
+    <main className="welcome">
+      <div className="pitch">
+        <Mark />
+        <h1>Several agents.<br />One codebase.</h1>
+        <p>Give each agent a task. Every one works in its own copy of your project, and nothing reaches your branch until you approve it.</p>
+        <div className="row">
+          <button className="primary large" onClick={() => setOpen(true)}><Icon name="folder" />Open a project</button>
+          <button className="large" onClick={sample} disabled={busy}>{busy ? 'Setting up...' : 'Try the sample project'}</button>
+        </div>
+        <p className="quiet">The sample uses a scripted demo agent, so it is free and works offline.</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        {!state.claudeVersion && <p className="quiet">Claude Code was not found on this computer. Install it to run real agents.</p>}
       </div>
-      <p className="quiet">The sample uses a scripted demo agent, so it is free and works offline.</p>
-      {error && <p className="error" role="alert">{error}</p>}
-      {!state.claudeVersion && <p className="quiet">Claude Code was not found on this computer. Install it to run real agents.</p>}
+      <Tracks />
       {open && <ProjectDialog onClose={() => setOpen(false)} onAdded={() => setOpen(false)} />}
     </main>
   );
 }
 
+/** The idea of the product in one picture: work leaves the main line, and comes back to it. */
+const Tracks = () => (
+  <svg className="tracks" viewBox="0 0 600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <path className="mainline" d="M300 -10V910" />
+    {['M300 90C300 200 440 190 440 300V470C440 590 300 580 300 700', 'M300 190C300 300 160 290 160 400V560C160 680 300 670 300 790', 'M300 30C300 180 530 170 530 330V620', 'M300 330C300 430 70 420 70 540V910'].map((d, i) => <g key={d} className={`t${i}`}><path className="rail" d={d} /><path className="flow" d={d} /></g>)}
+    {[[300, 90], [300, 190], [300, 330], [300, 700], [300, 790]].map(([x, y]) => <circle key={y} cx={x} cy={y} r="9" />)}
+    <circle className="t2" cx="530" cy="620" r="11" />
+  </svg>
+);
+
 function Workspace({ state }: { state: AppState }) {
   const [projectId, setProjectId] = useState(state.projects.at(-1)!.id);
   const [taskId, setTaskId] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<'task' | 'project' | null>(null);
+  const [dialog, setDialog] = useState<'task' | 'project' | 'search' | null>(null);
   const [error, setError] = useState('');
   const project = state.projects.find((p) => p.id === projectId) ?? state.projects[0]!;
   const tasks = useMemo(() => state.tasks.filter((t) => t.projectId === project.id), [state.tasks, project.id]);
@@ -68,53 +83,69 @@ function Workspace({ state }: { state: AppState }) {
   const parallel = (n: number) => api.setParallel(n).then(() => setError(''), (e: Error) => setError(e.message));
   const active = state.tasks.filter((t) => t.status === 'running' || t.status === 'checking').length;
 
+  useEffect(() => {
+    const open = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setDialog((d) => (d === 'search' ? null : d ?? 'search')); } };
+    addEventListener('keydown', open);
+    return () => removeEventListener('keydown', open);
+  }, []);
+
+  const { maxParallel } = state.settings;
   return (
     <div className={selected ? 'app has-selection' : 'app'}>
-      <header className="top">
-        <Mark />
+      <aside>
+        <div className="brand"><Mark /><strong>Switchyard</strong><button className="icon-button" aria-label="New task" onClick={() => setDialog('task')}><Icon name="plus" /></button></div>
         <label className="project"><span className="sr">Project</span>
           <select value={project.id} onChange={(e) => (e.target.value === '+' ? setDialog('project') : choose(state.projects.find((p) => p.id === e.target.value)!))}>
             {state.projects.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.target})</option>)}
             <option value="+">Open another project...</option>
-          </select>
+          </select><Icon name="chevron" />
         </label>
-        <div className="stepper" role="group" aria-label="Agents at once">
-          <button aria-label="Fewer agents at once" disabled={state.settings.maxParallel <= 1} onClick={() => parallel(state.settings.maxParallel - 1)}>−</button>
-          <span aria-live="polite"><strong>{active}</strong> of {state.settings.maxParallel} agents busy</span>
-          <button aria-label="More agents at once" disabled={state.settings.maxParallel >= 12} onClick={() => parallel(state.settings.maxParallel + 1)}>+</button>
-        </div>
-        <button className="primary" onClick={() => setDialog('task')}>New task</button>
-      </header>
-      {error && <p className="banner" role="alert">{error}</p>}
+        <button className="find" onClick={() => setDialog('search')}><Icon name="search" />Search<kbd>{navigator.platform.startsWith('Mac') ? '⌘K' : 'Ctrl K'}</kbd></button>
 
-      <nav className="list" aria-label="Tasks">
-        {tasks.length === 0 && <p className="empty">No tasks yet. Add one and an agent starts on it right away.</p>}
-        {GROUPS.map(({ title, has }) => {
-          const group = tasks.filter((t) => has.includes(t.status));
-          if (title === 'Finished') group.reverse();
-          return group.length > 0 && (
-            <section key={title}>
-              <h2>{title} <span>{group.length}</span></h2>
-              <ul>{group.map((t) => (
-                <li key={t.id}>
-                  <button className="task" aria-current={t.id === taskId ? 'true' : undefined} onClick={() => setTaskId(t.id)}>
-                    <Signal status={t.status} failedCheck={t.checkResult?.ok === false} />
-                    <span className="task-title">{t.title}</span>
-                    <TaskLine task={t} latest={state.live.findLast((a) => a.taskId === t.id)} clashing={clashes?.filter((c) => c.a === t.id || c.b === t.id).length ?? 0} />
-                  </button>
-                </li>
-              ))}</ul>
-            </section>
-          );
-        })}
-      </nav>
+        <nav className="list" aria-label="Tasks">
+          <button className="task home" aria-current={selected ? undefined : 'true'} onClick={() => setTaskId(null)}><Icon name="merge" /><span className="task-title">Overview</span></button>
+          {tasks.length === 0 && <p className="empty">No tasks yet. Add one and an agent starts on it right away.</p>}
+          {GROUPS.map(({ title, has }) => {
+            const group = tasks.filter((t) => has.includes(t.status));
+            if (title === 'Finished') group.reverse();
+            return group.length > 0 && (
+              <section key={title}>
+                <h2>{title} <span>{group.length}</span></h2>
+                <ul>{group.map((t) => (
+                  <li key={t.id}>
+                    <button className="task" aria-current={t.id === taskId ? 'true' : undefined} onClick={() => setTaskId(t.id)}>
+                      <Signal task={t} />
+                      <span className="task-title">{t.title}</span>
+                      <TaskLine task={t} latest={state.live.findLast((a) => a.taskId === t.id)} clashing={clashes?.filter((c) => c.a === t.id || c.b === t.id).length ?? 0} />
+                    </button>
+                  </li>
+                ))}</ul>
+              </section>
+            );
+          })}
+        </nav>
+
+        <div className="capacity" role="group" aria-label="Agents at once">
+          <p aria-live="polite"><strong>{active}</strong> of {maxParallel} agents busy</p>
+          <button className="icon-button" aria-label="Fewer agents at once" disabled={maxParallel <= 1} onClick={() => parallel(maxParallel - 1)}><Icon name="minus" /></button>
+          <button className="icon-button" aria-label="More agents at once" disabled={maxParallel >= 12} onClick={() => parallel(maxParallel + 1)}><Icon name="plus" /></button>
+          <div className="slots" aria-hidden="true">{Array.from({ length: maxParallel }, (_, i) => <i key={i} className={i < active ? 'on' : ''} />)}</div>
+          {error && <p className="error" role="alert">{error}</p>}
+        </div>
+      </aside>
 
       {selected
         ? <TaskView key={selected.id} task={selected} project={project} tasks={tasks} live={state.live} clashes={(clashes ?? []).filter((c) => c.a === selected.id || c.b === selected.id)} sandboxed={state.sandboxed} onBack={() => setTaskId(null)} onSelect={setTaskId} />
-        : <main className="detail none"><p>{tasks.length ? 'Choose a task to see its progress and changes.' : 'Changes will appear here for you to review.'}</p></main>}
+        : <Overview project={project} tasks={tasks} live={state.live} clashes={clashes ?? []} onSelect={setTaskId} onNew={() => setDialog('task')} />}
 
       {dialog === 'task' && <NewTaskDialog project={project} claude={state.claudeVersion !== null} previous={tasks.filter((t) => t.agent === 'claude').at(-1)} onClose={() => setDialog(null)} onAdded={(t) => { setDialog(null); setTaskId(t.id); }} />}
       {dialog === 'project' && <ProjectDialog onClose={() => setDialog(null)} onAdded={choose} />}
+      {dialog === 'search' && <Palette tasks={tasks} onSelect={setTaskId} onClose={() => setDialog(null)} commands={[
+        { name: 'New task', icon: 'plus', run: () => setDialog('task') },
+        { name: 'Overview', icon: 'merge', run: () => setTaskId(null) },
+        { name: 'Open a project', icon: 'folder', run: () => setDialog('project') },
+        ...state.projects.filter((p) => p.id !== project.id).map((p) => ({ name: `Switch to ${p.name}`, icon: 'folder' as const, run: () => choose(p) })),
+      ]} />}
     </div>
   );
 }
@@ -130,7 +161,3 @@ function TaskLine({ task, latest, clashing }: { task: Task; latest?: { tool?: st
   else text = task.note || { failed: 'Failed', interrupted: 'Interrupted', cancelled: 'Stopped', discarded: 'Discarded' }[task.status];
   return <span className="task-line">{text}</span>;
 }
-
-const Mark = () => (
-  <svg className="mark" viewBox="0 0 24 24" aria-label="Switchyard" role="img" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M2 17h20M6 17c5 0 5-10 10-10h5" /></svg>
-);

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { DiffLine, FileDiff, Task } from '../../shared/types.ts';
 import { api, useLoaded } from './api.ts';
+import { Code } from './highlight.tsx';
+import { Delta, Icon } from './parts.tsx';
 
 export interface Comment { file: string; line: number; side: 'old' | 'new'; quote: string; text: string }
 
@@ -9,10 +11,15 @@ export function Changes({ task, comments, onComments }: { task: Task; comments: 
   if (error) return <p className="error">{error}</p>;
   if (!files) return <p className="quiet pad">Loading changes</p>;
   if (files.length === 0) return <p className="quiet pad">{task.status === 'discarded' ? 'This work was discarded.' : 'No changes yet. They appear here when the agent finishes.'}</p>;
-  return <>{files.map((f) => <File key={f.path} file={f} comments={comments} onComments={onComments} />)}</>;
+  return (
+    <div className="changes">
+      {files.length > 1 && <nav aria-label="Changed files">{files.map((f, i) => { const cut = f.path.lastIndexOf('/') + 1; return <button key={f.path} onClick={() => document.getElementById(`file-${i}`)?.scrollIntoView({ block: 'start' })}><span className="title">{f.path.slice(cut)}<small>{f.path.slice(0, cut)}</small></span><Delta stats={f} /></button>; })}</nav>}
+      <div className="files">{files.map((f, i) => <File key={f.path} id={`file-${i}`} file={f} comments={comments} onComments={onComments} />)}</div>
+    </div>
+  );
 }
 
-function File({ file, comments, onComments }: { file: FileDiff; comments: Comment[]; onComments: ((c: Comment[]) => void) | null }) {
+function File({ id, file, comments, onComments }: { id: string; file: FileDiff; comments: Comment[]; onComments: ((c: Comment[]) => void) | null }) {
   const [writing, setWriting] = useState<string | null>(null);
   const [text, setText] = useState('');
   const keyOf = (l: DiffLine): string => (l.newLine !== null ? `new:${l.newLine}` : `old:${l.oldLine}`);
@@ -22,8 +29,8 @@ function File({ file, comments, onComments }: { file: FileDiff; comments: Commen
     setText('');
   };
   return (
-    <details className="file" open>
-      <summary><span className="path">{file.path}</span>{file.change !== 'modified' && <span className="quiet">{file.change}</span>}<span className="counts"><ins>+{file.additions}</ins> <del>−{file.deletions}</del></span></summary>
+    <details className="file" id={id} open>
+      <summary><Icon name="chevron" /><span className="path">{file.path}</span>{file.change !== 'modified' && <span className={`tag ${file.change}`}>{file.change}</span>}<Delta stats={file} /></summary>
       {file.binary && <p className="quiet pad">Binary file, not shown.</p>}
       {file.tooLarge && <p className="quiet pad">This change is too long to show here.</p>}
       <div className="code">
@@ -40,7 +47,7 @@ function File({ file, comments, onComments }: { file: FileDiff; comments: Commen
                       ? <button className="num" aria-label={`Comment on ${l.newLine === null ? 'removed ' : ''}line ${l.newLine ?? l.oldLine}`} onClick={() => { setWriting(key); setText(''); }}>{l.newLine ?? l.oldLine}</button>
                       : <span className="num">{l.newLine ?? l.oldLine}</span>}
                     <span className="sign" aria-hidden="true">{{ add: '+', del: '−', same: ' ' }[l.kind]}</span>
-                    <code>{l.text || ' '}</code>
+                    <Code text={l.text} path={file.path} />
                   </div>
                   {mine.map((c, n) => <p key={n} className="comment">{c.text} <button className="link" onClick={() => onComments?.(comments.filter((x) => x !== c))}>Remove</button></p>)}
                   {writing === key && (

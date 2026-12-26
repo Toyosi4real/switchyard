@@ -7,7 +7,7 @@ import { GitError } from './git.ts';
 import { canSandbox } from './process.ts';
 import type { Store } from './store.ts';
 
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const ACTIONS: readonly string[] = ['cancel', 'retry', 'revise', 'approve', 'resolve', 'discard'] satisfies Action[];
 const MAX_BODY = 1_000_000;
 
@@ -82,7 +82,7 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
     if (!body) return void res.writeHead(404).end('Not found');
     res.writeHead(200, {
       'content-type': TYPES[path.extname(wanted)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-cache',
-      'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      'content-security-policy': "default-src 'none'; font-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     }).end(body);
   };
 

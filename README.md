@@ -2,10 +2,11 @@
 
 Run several coding agents on one repository at once, watch them work, and merge only what you approve.
 
-![Switchyard showing a task that conflicts with work already merged, with its diff and a button to ask the agent to resolve it](docs/conflict.jpg)
+![Switchyard's overview: each task is drawn as a track that leaves the main line and joins it again when merged, with two tasks marked as clashing](docs/overview.jpg)
 
 Each task gets its own agent, branch and working copy. When an agent finishes, Switchyard runs your check command and shows you the diff. You can comment on lines and send them back, merge, or discard.
 
+- **The whole yard at a glance.** Every task is a track that leaves your branch and joins it again once merged.
 - **Live progress.** See each file an agent reads and edits as it happens.
 - **Clashes are predicted.** Finished tasks that cannot both be merged are marked before you merge either one.
 - **The merged result is checked, not just the branch.** Two changes can each pass alone and fail together, so Switchyard tests the combination before your branch moves.

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FORCE, canDo, isActive, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
 import { api, useLoaded } from './api.ts';
 import { Changes, type Comment } from './Changes.tsx';
-import { STATUS, Signal, money } from './parts.tsx';
+import { VERB, iconOf } from './Overview.tsx';
+import { Delta, Icon, STATUS, Signal, clock, lookOf, money, plural } from './parts.tsx';
 
 type Tab = 'changes' | 'activity' | 'check';
 interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; clashes: Clash[]; sandboxed: boolean; onBack(): void; onSelect(id: string): void }
@@ -37,13 +38,15 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, onBac
   return (
     <main className="detail">
       <header className="task-head">
-        <button className="back" onClick={onBack}>All tasks</button>
+        <button className="back" onClick={onBack}><Icon name="back" />Overview</button>
         <h1>{task.title}</h1>
+        <Journey task={task} target={project.target} />
         <p className="facts">
-          <span className="state"><Signal status={task.status} failedCheck={task.checkResult?.ok === false} />{STATUS[task.status]}</span>
+          <span className="state"><Signal task={task} />{STATUS[task.status]}</span>
           <span>{task.agent === 'demo' ? 'Demo agent' : task.model}</span>
           {task.costUsd > 0 && <span>{money(task.costUsd)} so far</span>}
-          {task.stats && task.stats.files > 0 && <span>{task.stats.files} file{task.stats.files > 1 ? 's' : ''}, <ins>+{task.stats.additions}</ins> <del>−{task.stats.deletions}</del></span>}
+          {task.stats && task.stats.files > 0 && <span>{plural(task.stats.files, 'file')}</span>}
+          {task.stats && task.stats.files > 0 && <Delta stats={task.stats} />}
         </p>
         {task.note && <p className={task.status === 'review' || task.status === 'failed' ? 'note warn' : 'note'}>{task.note}</p>}
         {clashes.length > 0 && !conflicted && (
@@ -53,7 +56,7 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, onBac
           </div>
         )}
         <div className="row actions">
-          {canDo('approve', task.status) && !conflicted && !checkFailed && <button className="primary" disabled={busy !== null} onClick={() => act('approve')}>{busy === 'approve' ? 'Merging...' : `Merge into ${project.target}`}</button>}
+          {canDo('approve', task.status) && !conflicted && !checkFailed && <button className="primary" disabled={busy !== null} onClick={() => act('approve')}><Icon name="merge" />{busy === 'approve' ? 'Merging...' : `Merge into ${project.target}`}</button>}
           {canDo('approve', task.status) && !conflicted && checkFailed && (confirming === 'merge'
             ? <span className="confirm">The check failed. Merge it into {project.target} regardless? <button className="danger" onClick={() => act('approve', FORCE)}>Merge anyway</button><button onClick={() => setConfirming(null)}>Go back</button></span>
             : <button disabled={busy !== null} onClick={() => setConfirming('merge')}>Merge anyway...</button>)}
@@ -68,7 +71,7 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, onBac
         <div className="tabs" role="tablist" aria-label="Task details">
           {(['changes', 'activity', 'check'] as const).filter((t) => t !== 'check' || task.check).map((t) => (
             <button key={t} role="tab" id={`tab-${t}`} aria-selected={tab === t} aria-controls="panel" onClick={() => setChosen(t)}>
-              {{ changes: 'Changes', activity: 'Activity', check: 'Check' }[t]}{t === 'check' && task.checkResult && (task.checkResult.ok ? ' passed' : ' failed')}
+              {{ changes: 'Changes', activity: 'Activity', check: 'Check' }[t]}{t === 'changes' && !!task.stats?.files && <small>{task.stats.files}</small>}{t === 'check' && task.checkResult && <small className={task.checkResult.ok ? 'good' : 'bad'}>{task.checkResult.ok ? 'passed' : 'failed'}</small>}
             </button>
           ))}
         </div>
@@ -83,14 +86,20 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, onBac
           <label><span className="sr">Ask for changes</span>
             <textarea rows={2} value={message} onChange={(e) => setMessage(e.target.value)} placeholder={tab === 'changes' && task.stats?.files ? 'Ask for changes, or select a line above to comment on it' : 'Ask for changes'} />
           </label>
-          <button disabled={!feedback || busy !== null}>{comments.length ? `Send with ${comments.length} comment${comments.length > 1 ? 's' : ''}` : 'Send to agent'}</button>
+          <button className="primary" disabled={!feedback || busy !== null}><Icon name="send" />{comments.length ? `Send with ${comments.length} comment${comments.length > 1 ? 's' : ''}` : 'Send to agent'}</button>
         </form>
       )}
     </main>
   );
 }
 
-const VERB: Record<string, string> = { Read: 'Read', Edit: 'Edited', Write: 'Wrote', Glob: 'Looked for files', Grep: 'Searched for' };
+/** Where this task is on its way back to the main line. */
+function Journey({ task, target }: { task: Task; target: string }) {
+  const at = { queued: 0, running: 1, interrupted: 1, cancelled: 1, failed: 1, checking: 2, review: 3, merging: 3, merged: 4, discarded: 3 }[task.status];
+  const steps = ['Queued', 'Work', ...(task.check ? ['Check'] : []), 'Review', target];
+  const now = task.check || at < 2 ? at : at - 1;
+  return <ol className={`journey ${lookOf(task)}`} aria-label={`Step ${now + 1} of ${steps.length}`}>{steps.map((s, i) => <li key={s} className={i < now || task.status === 'merged' ? 'past' : i === now ? 'now' : ''}><span>{s}</span></li>)}</ol>;
+}
 
 function ActivityLog({ task, live }: { task: Task; live: LoggedActivity[] }) {
   const { data, error } = useLoaded(task.id, () => api.activity(task.id));
@@ -110,16 +119,17 @@ function ActivityLog({ task, live }: { task: Task; live: LoggedActivity[] }) {
   return (
     <>
       <ol className="log">
-        <li className="you"><p>{task.prompt}</p></li>
+        <li className="you"><Icon name="you" /><p>{task.prompt}</p></li>
         {items.map((a) => (
           <li key={a.seq} className={a.kind}>
+            <Icon name={iconOf(a)} />
             {a.kind === 'tool' ? <p>{VERB[a.tool ?? ''] ?? a.tool} <code>{a.file ?? a.text}</code></p> : <p>{a.text}</p>}
-            <time dateTime={new Date(a.at).toISOString()}>{new Date(a.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time>
+            <time dateTime={new Date(a.at).toISOString()}>{clock(a.at)}</time>
           </li>
         ))}
       </ol>
       {error && <p className="error">{error}</p>}
-      {task.status === 'running' && <p className="thinking" role="status">Working</p>}
+      {task.status === 'running' && <p className="thinking" role="status"><i /><i /><i />Working</p>}
       <div ref={end} />
     </>
   );
@@ -129,8 +139,8 @@ function CheckOutput({ task, sandboxed }: { task: Task; sandboxed: boolean }) {
   const result = task.checkResult;
   return (
     <div className="check">
-      <p><code>{task.check}</code> {result ? `${result.ok ? 'passed' : 'failed'} in ${(result.ms / 1000).toFixed(1)}s${result.where === 'merged' ? ', run on the merged result' : ''}` : task.status === 'checking' ? 'is running' : 'has not run yet'}</p>
-      {result && <pre>{result.output || 'No output'}</pre>}
+      <p className={result ? (result.ok ? 'verdict good' : 'verdict bad') : 'verdict'}><strong>{result ? (result.ok ? 'Passed' : 'Failed') : 'Check'}</strong> <code>{task.check}</code> {result ? `${result.ok ? 'passed' : 'failed'} in ${(result.ms / 1000).toFixed(1)}s${result.where === 'merged' ? ', run on the merged result' : ''}` : task.status === 'checking' ? 'is running' : 'has not run yet'}</p>
+      {result && <figure className="terminal"><figcaption>{task.check}</figcaption><pre>{result.output || 'No output'}</pre></figure>}
       <p className="quiet">{sandboxed ? 'Checks run without network access and cannot read the rest of your home folder.' : 'Checks are not isolated on this system. They run with your own permissions.'}</p>
     </div>
   );
