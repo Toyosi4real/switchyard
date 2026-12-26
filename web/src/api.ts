@@ -1,0 +1,71 @@
+import { useEffect, useReducer, useState } from 'react';
+import type { Action, AppEvent, Clash, FileDiff, LoggedActivity, NewTask, Project, Snapshot, Task } from '../../shared/types.ts';
+
+async function request<T>(url: string, body?: unknown): Promise<T> {
+  const response = await fetch(url, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    .catch(() => { throw new Error('Switchyard is not answering. Check that it is still running in the terminal.'); });
+  const data = await response.json() as T & { error?: string };
+  if (!response.ok) throw new Error(data.error ?? 'Something went wrong');
+  return data;
+}
+
+export const api = {
+  addProject: (path: string) => request<Project>('/api/projects', { path }),
+  addSample: () => request<Project>('/api/sample', {}),
+  addTask: (task: NewTask) => request<Task>('/api/tasks', task),
+  setParallel: (maxParallel: number) => request('/api/settings', { maxParallel }),
+  act: (id: string, action: Action, message = '') => request(`/api/tasks/${id}/${action}`, { message }),
+  activity: (id: string) => request<LoggedActivity[]>(`/api/tasks/${id}/activity`),
+  diff: (id: string) => request<FileDiff[]>(`/api/tasks/${id}/diff`),
+  clashes: (projectId: string) => request<Clash[]>(`/api/projects/${projectId}/clashes`),
+};
+
+export interface AppState extends Snapshot { live: LoggedActivity[] }
+
+const upsert = <T extends { id: string }>(items: T[], item: T): T[] =>
+  items.some((x) => x.id === item.id) ? items.map((x) => (x.id === item.id ? item : x)) : [...items, item];
+
+function reduce(state: AppState | null, message: { snapshot: Snapshot } | { event: AppEvent }): AppState | null {
+  if ('snapshot' in message) return { ...message.snapshot, live: [] };
+  const { event } = message;
+  if (!state || event.seq <= state.seq) return state;
+  const next = { ...state, seq: event.seq };
+  switch (event.type) {
+    case 'task': return { ...next, tasks: upsert(state.tasks, event.task) };
+    case 'project': return { ...next, projects: upsert(state.projects, event.project) };
+    case 'settings': return { ...next, settings: event.settings };
+    case 'activity': return { ...next, live: [...state.live.slice(-2000), { ...event.activity, seq: event.seq }] };
+  }
+}
+
+/** One snapshot, then a stream of changes from exactly that point. The browser reconnects by itself. */
+export function useAppState(): { state: AppState | null; connected: boolean; failed: string | null } {
+  const [state, dispatch] = useReducer(reduce, null);
+  const [connected, setConnected] = useState(true);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    let source: EventSource | null = null;
+    let closed = false;
+    request<Snapshot>('/api/state').then((snapshot) => {
+      if (closed) return;
+      dispatch({ snapshot });
+      source = new EventSource(`/api/stream?after=${snapshot.seq}`);
+      source.onopen = () => setConnected(true);
+      source.onerror = () => setConnected(false);
+      source.onmessage = (m: MessageEvent<string>) => dispatch({ event: JSON.parse(m.data) as AppEvent });
+    }, (error: Error) => setFailed(error.message));
+    return () => { closed = true; source?.close(); };
+  }, []);
+  return { state, connected, failed };
+}
+
+/** Loads data again whenever `key` changes, and ignores answers that arrive too late. */
+export function useLoaded<T>(key: string, load: () => Promise<T>): { data: T | null; error: string | null } {
+  const [result, setResult] = useState<{ key: string; data: T | null; error: string | null }>({ key: '', data: null, error: null });
+  useEffect(() => {
+    let current = true;
+    load().then((data) => current && setResult({ key, data, error: null }), (e: Error) => current && setResult({ key, data: null, error: e.message }));
+    return () => { current = false; };
+  }, [key]); // eslint-disable-line -- `key` stands for everything `load` depends on
+  return result.key === key ? result : { data: null, error: null };
+}

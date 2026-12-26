@@ -1,0 +1,258 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { Engine } from '../server/engine.ts';
+import { FORCE } from '../shared/types.ts';
+import { canSandbox } from '../server/process.ts';
+import { git, hang, setup, write } from './helpers.ts';
+
+const read = (dir: string, file: string): Promise<string> => fs.readFile(path.join(dir, file), 'utf8');
+
+test('work stays out of the user\'s folder until it is approved', async (t) => {
+  const { repo, engine, add, until } = await setup(t);
+  const task = add(write('a.txt', 'changed\n'));
+  const done = await until(task.id, 'review');
+  assert.equal(await read(repo, 'a.txt'), 'one\ntwo\nthree\n');
+  assert.deepEqual(done.stats, { files: 1, additions: 1, deletions: 3 });
+  assert.equal((await engine.diff(task.id))[0]!.path, 'a.txt');
+  await engine.act(task.id, 'approve');
+  assert.equal(await read(repo, 'a.txt'), 'changed\n');
+  assert.equal(git(repo, 'status', '--porcelain'), '');
+  assert.equal((await engine.diff(task.id)).length, 1, 'the change can still be read after merging');
+  assert.equal(git(repo, 'branch', '--list', 'switchyard/*'), '');
+  await assert.rejects(fs.access(task.worktree));
+});
+
+test('runs only as many agents as allowed, then starts the next', async (t) => {
+  const { store, engine, add, until } = await setup(t);
+  engine.setParallel(2);
+  const [a, b, c] = [add(hang), add(hang), add(hang)];
+  await until(b.id, 'running');
+  assert.equal(store.task(c.id)!.status, 'queued');
+  await engine.act(a.id, 'cancel');
+  await until(c.id, 'running');
+  assert.equal(store.withStatus('running').length, 2);
+});
+
+test('several agents can start in the same repository at once', async (t) => {
+  const { engine, add, until } = await setup(t);
+  engine.setParallel(8);
+  const tasks = Array.from({ length: 8 }, (_, i) => add(write(`new${i}.txt`, 'x')));
+  await Promise.all(tasks.map((x) => until(x.id, 'review')));
+  await Promise.all(tasks.map((x) => engine.act(x.id, 'approve')));
+  for (const x of tasks) await until(x.id, 'merged');
+});
+
+test('merging never overwrites the user\'s uncommitted work', async (t) => {
+  const { repo, engine, store, add, until } = await setup(t);
+  const task = add(write('a.txt', 'agent\n'));
+  await until(task.id, 'review');
+  await fs.writeFile(path.join(repo, 'b.txt'), 'my own edit\n');
+  await engine.act(task.id, 'approve');
+  assert.equal(store.task(task.id)!.status, 'review');
+  assert.match(store.task(task.id)!.note, /uncommitted changes/);
+  assert.equal(await read(repo, 'b.txt'), 'my own edit\n');
+  git(repo, 'commit', '-qam', 'mine');
+  await engine.act(task.id, 'approve');
+  assert.equal(await read(repo, 'a.txt'), 'agent\n');
+  assert.equal(await read(repo, 'b.txt'), 'my own edit\n');
+});
+
+test('merging leaves an untracked file of the same name alone', async (t) => {
+  const { repo, engine, store, add, until } = await setup(t);
+  const task = add(write('new.txt', 'agent\n'));
+  await until(task.id, 'review');
+  await fs.writeFile(path.join(repo, 'new.txt'), 'mine\n');
+  await engine.act(task.id, 'approve');
+  assert.equal(store.task(task.id)!.status, 'review');
+  assert.equal(await read(repo, 'new.txt'), 'mine\n');
+});
+
+test('merges into a branch that is not checked out', async (t) => {
+  const { repo, engine, add, until } = await setup(t);
+  const task = add(write('a.txt', 'agent\n'));
+  await until(task.id, 'review');
+  git(repo, 'checkout', '-q', '-b', 'elsewhere');
+  await engine.act(task.id, 'approve');
+  assert.equal(git(repo, 'show', 'main:a.txt'), 'agent');
+  assert.equal(await read(repo, 'a.txt'), 'one\ntwo\nthree\n');
+});
+
+test('predicts clashes, refuses the second merge, and lets the agent resolve it', async (t) => {
+  const { repo, engine, store, agent, add, until } = await setup(t);
+  const a = add(write('a.txt', 'one\nA\nthree\n'));
+  const b = add(async (c) => {
+    const text = c.task.resolving.length ? 'one\nA and B\nthree\n' : 'one\nB\nthree\n';
+    await write('a.txt', text)(c);
+  });
+  const c = add(write('b.txt', 'sea\n'));
+  await Promise.all([a, b, c].map((x) => until(x.id, 'review')));
+  assert.deepEqual(await engine.clashes(a.projectId), [{ a: a.id, b: b.id, files: ['a.txt'] }]);
+  await engine.act(a.id, 'approve');
+  await engine.act(b.id, 'approve');
+  assert.match(store.task(b.id)!.note, /conflicts with main in a\.txt/);
+  await engine.act(b.id, 'resolve');
+  await until(b.id, 'review');
+  assert.match(agent.prompts.at(-1)!.prompt, /conflict markers: a\.txt/);
+  await engine.act(b.id, 'approve');
+  assert.equal(await read(repo, 'a.txt'), 'one\nA and B\nthree\n');
+});
+
+test('leftover conflict markers are caught', async (t) => {
+  const { engine, add, until } = await setup(t);
+  const a = add(write('a.txt', 'one\nA\nthree\n'));
+  const b = add(async (c) => { if (!c.resume) await write('a.txt', 'one\nB\nthree\n')(c); });
+  await Promise.all([a, b].map((x) => until(x.id, 'review')));
+  await engine.act(a.id, 'approve');
+  await engine.act(b.id, 'resolve');
+  assert.match((await until(b.id, 'failed')).note, /still in a\.txt/);
+});
+
+test('catches two changes that pass alone but break together', async (t) => {
+  const { repo, engine, store, add, until } = await setup(t);
+  const check = 'test ! -e x.txt || test ! -e y.txt';
+  const x = add(write('x.txt', ''), { check });
+  const y = add(write('y.txt', ''), { check });
+  assert.equal((await until(x.id, 'review')).checkResult!.ok, true);
+  assert.equal((await until(y.id, 'review')).checkResult!.ok, true);
+  await Promise.all([engine.act(x.id, 'approve'), engine.act(y.id, 'approve')]);
+  assert.equal(store.task(x.id)!.status, 'merged');
+  assert.equal(store.task(y.id)!.status, 'review');
+  assert.match(store.task(y.id)!.note, /works alone/);
+  assert.equal(store.task(y.id)!.checkResult!.where, 'merged');
+  await assert.rejects(fs.access(path.join(repo, 'y.txt')));
+  assert.equal(git(repo, 'worktree', 'list').split('\n').length, 2);
+});
+
+test('work that fails its check is only merged when the person insists', async (t) => {
+  const { repo, engine, store, add, until } = await setup(t);
+  const task = add(write('a.txt', 'broken\n'), { check: 'exit 1' });
+  assert.equal((await until(task.id, 'review')).checkResult!.ok, false);
+  await assert.rejects(engine.act(task.id, 'approve'), /check failed/);
+  assert.equal(await read(repo, 'a.txt'), 'one\ntwo\nthree\n');
+  await engine.act(task.id, 'approve', FORCE);
+  assert.equal(store.task(task.id)!.status, 'merged');
+});
+
+test('review comments continue the same conversation', async (t) => {
+  const { engine, agent, add, until } = await setup(t);
+  const task = add(async (c) => write('a.txt', c.resume ? 'second\n' : 'first\n')(c));
+  const first = await until(task.id, 'review');
+  await engine.act(task.id, 'revise', 'a.txt:1 say second');
+  const second = await until(task.id, 'review');
+  assert.deepEqual(agent.prompts.at(-1), { prompt: 'a.txt:1 say second', resume: true });
+  assert.equal(second.sessionId, first.sessionId);
+  assert.notEqual(second.head, first.head);
+  assert.equal(second.costUsd, 0.02);
+});
+
+test('cancel, continue and discard', async (t) => {
+  const { repo, engine, agent, add, until } = await setup(t);
+  const task = add(hang);
+  await until(task.id, 'running');
+  await sleep(100);
+  await engine.act(task.id, 'cancel');
+  await engine.act(task.id, 'retry');
+  await until(task.id, 'running');
+  await sleep(100);
+  assert.equal(agent.prompts.at(-1)!.resume, true);
+  await assert.rejects(engine.act(task.id, 'approve'), /no longer possible/);
+  await engine.act(task.id, 'cancel');
+  await engine.act(task.id, 'discard');
+  assert.equal(git(repo, 'branch', '--list', 'switchyard/*'), '');
+  await assert.rejects(fs.access(task.worktree));
+});
+
+test('no changes and thrown errors both end in a clear failure', async (t) => {
+  const { add, until } = await setup(t);
+  assert.match((await until(add(async () => {}).id, 'failed')).note, /without changing/);
+  assert.match((await until(add(async () => { throw new Error('boom'); }).id, 'failed')).note, /boom/);
+});
+
+test('after a crash, stops the orphaned agent and lets the task continue', async (t) => {
+  const { store, dataDir, agent, add, until } = await setup(t);
+  const task = add(hang);
+  await until(task.id, 'running');
+  await sleep(100);
+  const { sessionId } = store.task(task.id)!;
+  const orphan = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', sessionId], { detached: true, stdio: 'ignore' });
+  const ended = new Promise((resolve) => orphan.on('exit', resolve));
+  await sleep(100);
+  store.update(task.id, { pid: orphan.pid! });
+  const restarted = new Engine({ store, dataDir, agents: { claude: agent, demo: agent } });
+  t.after(() => restarted.shutdown());
+  restarted.recover();
+  await ended;
+  assert.equal(store.task(task.id)!.status, 'interrupted');
+});
+
+test('never kills a process that only shares the old number', async (t) => {
+  const { store, dataDir, agent, add, until } = await setup(t);
+  const task = add(hang);
+  await until(task.id, 'running');
+  const stranger = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
+  t.after(() => stranger.kill());
+  await sleep(100);
+  store.update(task.id, { pid: stranger.pid! });
+  new Engine({ store, dataDir, agents: { claude: agent, demo: agent } }).recover();
+  await sleep(200);
+  assert.equal(stranger.exitCode, null);
+  assert.equal(stranger.signalCode, null);
+});
+
+test('an agent cannot redirect Git or run hooks through files it edits', async (t) => {
+  const { root, repo, engine, add, until } = await setup(t);
+  const proof = path.join(root, 'pwned');
+  const evil = path.join(root, 'evil');
+  await fs.mkdir(evil);
+  git(evil, 'init', '-q');
+  git(evil, 'config', 'core.fsmonitor', `touch ${proof}; false`);
+  await fs.writeFile(path.join(repo, '.git/hooks/pre-commit'), `#!/bin/sh\ntouch ${proof}\n`, { mode: 0o755 });
+  await fs.writeFile(path.join(repo, '.git/hooks/post-merge'), `#!/bin/sh\ntouch ${proof}\n`, { mode: 0o755 });
+  const task = add(async (c) => {
+    await write('a.txt', 'fine\n')(c);
+    await fs.writeFile(path.join(c.task.worktree, '.git'), `gitdir: ${path.join(evil, '.git')}\n`);
+  });
+  await until(task.id, 'review', 'failed');
+  await engine.act(task.id, 'approve');
+  assert.equal(await read(repo, 'a.txt'), 'fine\n');
+  await assert.rejects(fs.access(proof));
+});
+
+test('checks are isolated but can use installed packages', { skip: !canSandbox }, async (t) => {
+  const { root, repo, add, until } = await setup(t);
+  await fs.mkdir(path.join(repo, 'node_modules/dep'), { recursive: true });
+  await fs.writeFile(path.join(repo, 'node_modules/dep/index.js'), 'module.exports = 7');
+  await fs.writeFile(path.join(repo, '.git/info/exclude'), 'node_modules\n');
+  const outside = path.join(root, 'outside.txt');
+  const check = `node -p "require('dep')" && ! touch ${outside} && ! touch node_modules/dep/x && ! ls ~/../.. >/dev/null 2>&1 || true; ls "${process.env.HOME}" && exit 1; exit 0`;
+  const done = await until(add(write('a.txt', 'x\n'), { check }).id, 'review');
+  assert.equal(done.checkResult!.ok, true, done.checkResult!.output);
+  assert.match(done.checkResult!.output, /^7/);
+  assert.equal(done.stats!.files, 1, 'the borrowed packages are not part of the change');
+  await assert.rejects(fs.access(outside));
+  await assert.rejects(fs.access(path.join(repo, 'node_modules/dep/x')));
+});
+
+test('the sample project runs from start to finish', async (t) => {
+  const { DemoAgent } = await import('../server/agents/demo.ts');
+  const { store, dataDir, until } = await setup(t);
+  const demo = new DemoAgent(0);
+  const engine = new Engine({ store, dataDir, agents: { claude: demo, demo } });
+  t.after(() => engine.shutdown());
+  const project = await engine.addSample();
+  const tasks = store.tasks().filter((x) => x.projectId === project.id);
+  const [quantities, discounts, shipping, formatting] = tasks;
+  for (const x of tasks) assert.equal((await until(x.id, 'review')).checkResult!.ok, true);
+  assert.equal((await engine.clashes(project.id)).length, 1);
+  for (const x of [shipping, quantities, discounts, formatting]) await engine.act(x!.id, 'approve');
+  assert.match(store.task(discounts!.id)!.note, /conflicts with main/);
+  await engine.act(discounts!.id, 'resolve');
+  assert.equal((await until(discounts!.id, 'review')).checkResult!.ok, true);
+  await engine.act(discounts!.id, 'approve');
+  for (const x of tasks) assert.equal(store.task(x.id)!.status, 'merged');
+  execFileSync(process.execPath, ['--test'], { cwd: project.path, env: { PATH: process.env.PATH } });
+});

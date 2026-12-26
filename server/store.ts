@@ -1,0 +1,93 @@
+import { EventEmitter } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
+import { canMove, type Activity, type AppEvent, type LoggedActivity, type Project, type Settings, type Status, type Task } from '../shared/types.ts';
+
+type Payload = AppEvent extends infer E ? (E extends AppEvent ? Omit<E, 'seq'> : never) : never;
+
+/**
+ * Current state and the event log live in one SQLite file and change in one transaction,
+ * so an interface that replays events always arrives at the same state as the database.
+ */
+export class Store {
+  readonly #db: DatabaseSync;
+  readonly #bus = new EventEmitter().setMaxListeners(0);
+
+  constructor(file: string) {
+    this.#db = new DatabaseSync(file);
+    this.#db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (kind, id)) STRICT;
+      CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT, type TEXT NOT NULL, body TEXT NOT NULL) STRICT;
+      CREATE INDEX IF NOT EXISTS activity_by_task ON events (task_id, seq) WHERE type = 'activity';
+    `);
+  }
+
+  close(): void { this.#db.close(); }
+
+  #append(event: Payload, record?: { kind: string; id: string; body: unknown }): void {
+    this.#db.exec('BEGIN IMMEDIATE');
+    let seq: number;
+    try {
+      if (record) this.#db.prepare('INSERT INTO records VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET body = excluded.body').run(record.kind, record.id, JSON.stringify(record.body));
+      const taskId = event.type === 'activity' ? event.activity.taskId : null;
+      seq = Number(this.#db.prepare('INSERT INTO events (task_id, type, body) VALUES (?, ?, ?)').run(taskId, event.type, JSON.stringify(event)).lastInsertRowid);
+      this.#db.exec('COMMIT');
+    } catch (error) {
+      this.#db.exec('ROLLBACK');
+      throw error;
+    }
+    this.#bus.emit('event', { ...event, seq } as AppEvent);
+  }
+
+  #all<T>(kind: string): T[] {
+    return this.#db.prepare('SELECT body FROM records WHERE kind = ? ORDER BY rowid').all(kind).map((r) => JSON.parse(r.body as string) as T);
+  }
+  #one<T>(kind: string, id: string): T | null {
+    const row = this.#db.prepare('SELECT body FROM records WHERE kind = ? AND id = ?').get(kind, id);
+    return row ? JSON.parse(row.body as string) as T : null;
+  }
+
+  projects = (): Project[] => this.#all('project');
+  project = (id: string): Project | null => this.#one('project', id);
+  tasks = (): Task[] => this.#all('task');
+  task = (id: string): Task | null => this.#one('task', id);
+  settings = (): Settings => this.#one('settings', 'settings') ?? { maxParallel: 3 };
+
+  saveProject(project: Project): void { this.#append({ type: 'project', project }, { kind: 'project', id: project.id, body: project }); }
+  saveSettings(settings: Settings): void { this.#append({ type: 'settings', settings }, { kind: 'settings', id: 'settings', body: settings }); }
+  addTask(task: Task): void { this.#append({ type: 'task', task }, { kind: 'task', id: task.id, body: task }); }
+
+  /** The only way a task changes. Impossible status changes are a bug, so they throw. */
+  update(id: string, patch: Partial<Task>): Task {
+    const current = this.task(id);
+    if (!current) throw new Error(`Unknown task ${id}`);
+    if (patch.status && patch.status !== current.status && !canMove(current.status, patch.status)) {
+      throw new Error(`A task cannot go from ${current.status} to ${patch.status}`);
+    }
+    const task = { ...current, ...patch };
+    this.#append({ type: 'task', task }, { kind: 'task', id, body: task });
+    return task;
+  }
+
+  log(activity: Omit<Activity, 'at'>): void { this.#append({ type: 'activity', activity: { ...activity, at: Date.now() } }); }
+
+  activity(taskId: string): LoggedActivity[] {
+    return this.#db.prepare("SELECT seq, body FROM events WHERE task_id = ? AND type = 'activity' ORDER BY seq").all(taskId)
+      .map((r) => ({ ...(JSON.parse(r.body as string) as { activity: Activity }).activity, seq: Number(r.seq) }));
+  }
+
+  lastSeq(): number { return Number(this.#db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM events').get()!.n); }
+
+  /** Replays everything after `seq`, then follows live events with no gap and no repeats. */
+  subscribe(seq: number, listener: (event: AppEvent) => void): () => void {
+    for (const row of this.#db.prepare('SELECT seq, body FROM events WHERE seq > ? ORDER BY seq').all(seq)) {
+      listener({ ...JSON.parse(row.body as string) as Payload, seq: Number(row.seq) } as AppEvent);
+    }
+    // SQLite calls are synchronous, so nothing can be appended between the replay and this line.
+    this.#bus.on('event', listener);
+    return () => this.#bus.off('event', listener);
+  }
+
+  withStatus = (...statuses: Status[]): Task[] => this.tasks().filter((t) => statuses.includes(t.status));
+}

@@ -1,0 +1,23 @@
+{
+  "name": "switchyard",
+  "version": "0.1.0",
+  "description": "Run several coding agents at once, watch them work, and merge only what you approve.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=24" },
+  "bin": { "switchyard": "server/main.ts" },
+  "scripts": {
+    "start": "vite build --logLevel warn && node server/main.ts",
+    "dev:web": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test 'test/*.test.ts'",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": { "react": "^19.3.0", "react-dom": "^19.3.0" },
+  "devDependencies": {
+    "@types/node": "^26.0.0", "@types/react": "^19.3.0", "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0", "typescript": "^7.1.0", "vite": "^8.4.0"
+  }
+}

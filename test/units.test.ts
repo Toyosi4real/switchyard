@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+import { test } from 'node:test';
+import type { AppEvent, Task } from '../shared/types.ts';
+import { ClaudeAgent, claudeArgs, interpret } from '../server/agents/claude.ts';
+import { parseHunks } from '../server/git.ts';
+import { createServer, isTrusted } from '../server/http.ts';
+import { hang, setup, write } from './helpers.ts';
+
+test('parses diffs, including lines that look like headers', () => {
+  const [h] = parseHunks(['diff --git a/x b/x', '--- a/x', '+++ b/x', '@@ -3,3 +3,3 @@ fn()', ' same', '--- old', '+++ new', ' end', '\\ No newline at end of file', ''].join('\n'));
+  assert.equal(h!.header, 'fn()');
+  assert.deepEqual(h!.lines, [
+    { kind: 'same', text: 'same', oldLine: 3, newLine: 3 }, { kind: 'del', text: '-- old', oldLine: 4, newLine: null },
+    { kind: 'add', text: '++ new', oldLine: null, newLine: 4 }, { kind: 'same', text: 'end', oldLine: 5, newLine: 5 },
+  ]);
+});
+
+test('turns Claude Code output into activity', () => {
+  assert.deepEqual(interpret({ type: 'assistant', message: { content: [{ type: 'text', text: 'Fixed /w/t/a.js' }, { type: 'tool_use', name: 'Edit', input: { file_path: '/w/t/src/a.js' } }, { type: 'thinking' }] } }, '/w/t'),
+    [{ kind: 'say', text: 'Fixed a.js' }, { kind: 'tool', tool: 'Edit', text: '', file: 'src/a.js' }]);
+  assert.deepEqual(interpret({ type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }, { type: 'tool_result', is_error: true, content: [{ type: 'text', text: 'bad' }] }] } }, '/w/t'), [{ kind: 'error', text: 'bad' }]);
+  assert.deepEqual(interpret({ type: 'something_new' }, '/w/t'), []);
+});
+
+test('Claude Code gets file tools only', () => {
+  const args = claudeArgs({ task: { model: 'm', sessionId: 's', budgetUsd: 2 } as Task, resume: true });
+  assert.ok(args.includes('--restricted'));
+  assert.equal(args[args.indexOf('--tools') + 1], 'Read,Edit,Write,Glob,Grep');
+  assert.equal(args[args.indexOf('--resume') + 1], 's');
+  assert.equal(args[args.indexOf('--max-budget-usd') + 1], '2.00');
+});
+
+test('Claude Code runner reports results, limits, crashes and a missing program', async (t) => {
+  const { root } = await setup(t);
+  const run = async (script: string | null, signal = new AbortController().signal, spent = 0) => {
+    const file = path.join(root, `fake-${Math.random()}`);
+    if (script !== null) await fs.writeFile(file, `#!/bin/sh\ncat > /dev/null\n${script}\n`, { mode: 0o755 });
+    const seen: string[] = [];
+    const outcome = await new ClaudeAgent(file).run({ task: { worktree: root, model: 'm', sessionId: 's', budgetUsd: 1, costUsd: spent } as Task, prompt: 'p', resume: spent > 0, signal, report: (a) => seen.push(a.text), started: () => {} });
+    return { ...outcome, seen };
+  };
+  assert.deepEqual(await run(`echo 'not json'; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}'; echo '{"type":"result","subtype":"success","total_cost_usd":0.5}'`), { ok: true, costUsd: 0.5, seen: ['hi'] });
+  assert.equal((await run(`echo '{"type":"result","subtype":"success","total_cost_usd":0.75}'`, undefined, 0.5)).costUsd, 0.25, 'a resumed session reports its running total');
+  assert.match((await run(`echo '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":1}'`)).error!, /spending limit/);
+  assert.match((await run('echo broken >&2; exit 3')).error!, /broken/);
+  assert.match((await run(null)).error!, /not installed/);
+  const started = Date.now();
+  assert.equal((await run('sleep 30', AbortSignal.timeout(150))).ok, false);
+  assert.ok(Date.now() - started < 4000);
+});
+
+test('events replay without gaps or repeats, even when more arrive meanwhile', async (t) => {
+  const { store, add, until } = await setup(t);
+  await until(add(write('a.txt', 'x\n')).id, 'review');
+  const middle = Math.floor(store.lastSeq() / 2);
+  const seen: AppEvent[] = [];
+  const stop = store.subscribe(middle, (e) => seen.push(e));
+  await until(add(write('b.txt', 'y\n')).id, 'review');
+  stop();
+  assert.deepEqual(seen.map((e) => e.seq), Array.from({ length: store.lastSeq() - middle }, (_, i) => middle + 1 + i));
+  const latest = new Map(seen.flatMap((e) => (e.type === 'task' ? [[e.task.id, e.task]] : [])));
+  for (const [id, task] of latest) assert.deepEqual(task, store.task(id));
+});
+
+test('impossible status changes are refused', async (t) => {
+  const { store, add, until } = await setup(t);
+  const task = add(hang);
+  await until(task.id, 'running');
+  assert.throws(() => store.update(task.id, { status: 'merged' }), /cannot go from running to merged/);
+});
+
+test('only this app may talk to the server', () => {
+  const json = { 'content-type': 'application/json' };
+  const ok = { host: 'localhost:4317', origin: 'http://localhost:4317' };
+  assert.equal(isTrusted({ ...ok, ...json }, 'POST'), true);
+  assert.equal(isTrusted({ host: 'evil.com:4317' }, 'GET'), false);
+  assert.equal(isTrusted({ host: 'localhost.evil.com' }, 'GET'), false);
+  assert.equal(isTrusted({ ...ok, ...json, origin: 'https://evil.com' }, 'POST'), false);
+  assert.equal(isTrusted({ ...ok, ...json, origin: 'null' }, 'POST'), false);
+  assert.equal(isTrusted({ host: ok.host, 'content-type': 'text/plain' }, 'POST'), false);
+  assert.equal(isTrusted({ host: ok.host, 'sec-fetch-site': 'cross-site' }, 'GET'), false);
+});
+
+test('serves the API and nothing outside its folder', async (t) => {
+  const { root, store, engine, project } = await setup(t);
+  await fs.mkdir(path.join(root, 'dist'));
+  await fs.writeFile(path.join(root, 'dist/index.html'), 'APP');
+  await fs.writeFile(path.join(root, 'secret.txt'), 'SECRET');
+  const server = createServer({ store, engine, staticDir: path.join(root, 'dist'), claudeVersion: null });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const { port } = server.address() as { port: number };
+  const base = `http://127.0.0.1:${port}`;
+  assert.equal(await (await fetch(base)).text(), 'APP');
+  const raw = await new Promise<number>((resolve) => http.get({ port, host: '127.0.0.1', path: '/..%2fsecret.txt' }, (r) => { r.resume(); resolve(r.statusCode!); }));
+  assert.equal(raw, 404);
+  const post = (url: string, body: unknown) => fetch(base + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const bad = await post('/api/tasks', { projectId: project.id, title: 'x', prompt: 'y', model: '--evil', budgetUsd: 1 });
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json() as { error: string }).error, /Choose a model/);
+  assert.equal((await post('/api/projects', { path: '/' })).status, 400);
+  const stream = await fetch(`${base}/api/stream?after=0`);
+  const first = new TextDecoder().decode((await stream.body!.getReader().read()).value);
+  assert.match(first, /^id: 1\ndata: \{"type":"project"/);
+});

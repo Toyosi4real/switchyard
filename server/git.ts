@@ -1,0 +1,195 @@
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import type { DiffHunk, DiffStats, FileDiff } from '../shared/types.ts';
+
+export class GitError extends Error {}
+
+interface Output { code: number; stdout: string; stderr: string }
+
+// Hooks and filesystem monitors are programs named in a repository's config. Work done on
+// behalf of an agent must never start them.
+const SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'commit.gpgSign=false', '-c', 'core.quotePath=false'];
+const IDENTITY = { GIT_AUTHOR_NAME: 'Switchyard', GIT_AUTHOR_EMAIL: 'switchyard@localhost', GIT_COMMITTER_NAME: 'Switchyard', GIT_COMMITTER_EMAIL: 'switchyard@localhost' };
+
+async function exec(args: string[], cwd: string, identity = false): Promise<Output> {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+  return await new Promise((resolve, reject) => {
+    const child = spawn('git', [...SAFE, ...args], { cwd, env: { ...env, ...(identity ? IDENTITY : {}), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    child.stdout.on('data', (d: Buffer) => out.push(d));
+    child.stderr.on('data', (d: Buffer) => err.push(d));
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code: code ?? 1, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }));
+  });
+}
+
+async function git(args: string[], cwd: string, identity = false): Promise<string> {
+  const { code, stdout, stderr } = await exec(args, cwd, identity);
+  if (code !== 0) throw new GitError((stderr || stdout).trim().slice(0, 600) || `git ${args[0]} failed`);
+  return stdout;
+}
+
+/** The user's own repository. */
+export class Repo {
+  readonly path: string;
+  readonly gitDir: string;
+  private constructor(dir: string, gitDir: string) { this.path = dir; this.gitDir = gitDir; }
+
+  static async open(dir: string): Promise<Repo> {
+    if (!path.isAbsolute(dir)) throw new GitError('Enter the full path of the folder');
+    const top = (await git(['rev-parse', '--show-toplevel'], dir).catch(() => { throw new GitError('That folder is not a Git repository'); })).trim();
+    const common = (await git(['rev-parse', '--path-format=absolute', '--git-common-dir'], top)).trim();
+    return new Repo(top, common);
+  }
+
+  async currentBranch(): Promise<string | null> {
+    const { code, stdout } = await exec(['symbolic-ref', '--quiet', '--short', 'HEAD'], this.path);
+    return code === 0 ? stdout.trim() : null;
+  }
+
+  async resolve(ref: string): Promise<string> {
+    return (await git(['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], this.path)).trim();
+  }
+
+  async addWorktree(dir: string, branch: string, base: string): Promise<Worktree> {
+    await git(['worktree', 'add', '--quiet', '-b', branch, dir, base], this.path);
+    return await this.worktree(dir);
+  }
+
+  /** Finds the worktree's metadata through the main repository, never through files an agent can edit. */
+  async worktree(dir: string): Promise<Worktree> {
+    const { readdir, readFile, realpath } = await import('node:fs/promises');
+    const root = path.join(this.gitDir, 'worktrees');
+    const wanted = path.join(await realpath(dir), '.git');
+    for (const name of await readdir(root).catch(() => [])) {
+      const recorded = (await readFile(path.join(root, name, 'gitdir'), 'utf8').catch(() => '')).trim();
+      if (recorded && path.join(await realpath(path.dirname(recorded)).catch(() => ''), '.git') === wanted) return new Worktree(dir, path.join(root, name));
+    }
+    throw new GitError('The working copy of this task is missing');
+  }
+
+  async removeWorktree(dir: string, branch?: string): Promise<void> {
+    await exec(['worktree', 'remove', '--force', dir], this.path);
+    await exec(['worktree', 'prune'], this.path);
+    if (branch) await exec(['branch', '-D', '--', branch], this.path);
+  }
+
+  mergeBase = async (a: string, b: string): Promise<string> => (await git(['merge-base', a, b], this.path)).trim();
+
+  /** Merge two commits entirely inside Git's object store. No files are touched. */
+  async tryMerge(ours: string, theirs: string): Promise<{ tree: string; conflicts: string[] }> {
+    const { code, stdout, stderr } = await exec(['merge-tree', '--write-tree', '--no-messages', '--name-only', '-z', ours, theirs], this.path);
+    if (code > 1) throw new GitError(stderr.trim());
+    const [tree, ...files] = stdout.split('\0').filter(Boolean);
+    return { tree: tree!, conflicts: code === 1 ? [...new Set(files)] : [] };
+  }
+
+  async commitTree(tree: string, parents: string[], message: string): Promise<string> {
+    return (await git(['commit-tree', tree, ...parents.flatMap((p) => ['-p', p]), '-m', message], this.path, true)).trim();
+  }
+
+  async addDetached(dir: string, commit: string): Promise<void> {
+    await git(['worktree', 'add', '--quiet', '--detach', dir, commit], this.path);
+  }
+
+  /**
+   * Move the target branch forward, but only if it is still where we think it is.
+   * If the user has it checked out, their files must follow, so we refuse when they have changes.
+   */
+  async advance(branch: string, from: string, to: string): Promise<void> {
+    const holders = (await git(['worktree', 'list', '--porcelain', '-z'], this.path)).split('\0\0')
+      .filter((block) => block.split('\0').includes(`branch refs/heads/${branch}`))
+      .map((block) => block.split('\0')[0]!.replace(/^worktree /, ''));
+    if (holders.length === 0) {
+      await git(['update-ref', `refs/heads/${branch}`, to, from], this.path);
+      return;
+    }
+    const holder = holders[0]!;
+    if ((await git(['status', '--porcelain', '--untracked-files=no'], holder)).trim()) {
+      throw new GitError(`You have uncommitted changes in ${holder}. Commit or stash them, then approve again.`);
+    }
+    if (await this.resolve(branch) !== from) throw new GitError(`${branch} moved while this was being merged. Approve again.`);
+    await git(['merge', '--ff-only', '--quiet', to], holder);
+  }
+
+  async diffStats(from: string, to: string): Promise<DiffStats> {
+    const files = await this.#numstat(from, to);
+    return { files: files.length, additions: files.reduce((n, f) => n + f.additions, 0), deletions: files.reduce((n, f) => n + f.deletions, 0) };
+  }
+
+  async #numstat(from: string, to: string): Promise<{ path: string; additions: number; deletions: number; binary: boolean }[]> {
+    const text = await git(['diff', '--numstat', '--no-renames', '--no-ext-diff', '--no-textconv', '-z', from, to, '--'], this.path);
+    return text.split('\0').filter(Boolean).map((row) => {
+      const [add, del, ...name] = row.split('\t');
+      return { path: name.join('\t'), additions: Number(add) || 0, deletions: Number(del) || 0, binary: add === '-' };
+    });
+  }
+
+  async diff(from: string, to: string): Promise<FileDiff[]> {
+    const kinds = new Map<string, string>();
+    const names = (await git(['diff', '--name-status', '--no-renames', '--no-ext-diff', '-z', from, to, '--'], this.path)).split('\0');
+    for (let i = 0; i + 1 < names.length; i += 2) kinds.set(names[i + 1]!, names[i]!);
+    const files: FileDiff[] = [];
+    for (const f of (await this.#numstat(from, to)).slice(0, 200)) {
+      const tooLarge = f.additions + f.deletions > 3000;
+      const patch = f.binary || tooLarge ? '' : await git(['diff', '--no-color', '--no-renames', '--no-ext-diff', '--no-textconv', '-U3', from, to, '--', `:(literal)${f.path}`], this.path);
+      files.push({ ...f, tooLarge, change: ({ A: 'added', D: 'deleted' } as const)[kinds.get(f.path) as 'A' | 'D'] ?? 'modified', hunks: parseHunks(patch) });
+    }
+    return files;
+  }
+}
+
+/** An agent's private working copy. */
+export class Worktree {
+  readonly path: string;
+  readonly #gitDir: string;
+  constructor(dir: string, gitDir: string) { this.path = dir; this.#gitDir = gitDir; }
+
+  // The paths are explicit because the agent can edit the `.git` file inside its folder, and
+  // Git would otherwise follow it to a repository, and a config, of the agent's choosing.
+  #args = (args: string[]): string[] => [`--git-dir=${this.#gitDir}`, `--work-tree=${this.path}`, ...args];
+  #run = (...args: string[]): Promise<string> => git(this.#args(args), this.path, true);
+
+  async head(): Promise<string> { return (await this.#run('rev-parse', 'HEAD')).trim(); }
+
+  async commitAll(message: string): Promise<string> {
+    await this.#run('add', '--all');
+    const clean = (await exec(this.#args(['diff', '--cached', '--quiet']), this.path)).code === 0;
+    const merging = (await exec(this.#args(['rev-parse', '--quiet', '--verify', 'MERGE_HEAD']), this.path)).code === 0;
+    if (!clean || merging) await this.#run('commit', '--quiet', '--allow-empty', '--no-verify', '-m', message);
+    return await this.head();
+  }
+
+  /** Bring the target branch in, leaving conflict markers in the files for the agent to resolve. */
+  async startMerge(commit: string): Promise<string[]> {
+    const { code, stderr } = await exec(this.#args(['merge', '--no-ff', '--no-commit', '--quiet', commit]), this.path, true);
+    const files = (await this.#run('diff', '--name-only', '--diff-filter=U', '-z')).split('\0').filter(Boolean);
+    if (code !== 0 && files.length === 0) throw new GitError(stderr.trim() || 'The merge could not be started');
+    return files;
+  }
+}
+
+export function parseHunks(patch: string): DiffHunk[] {
+  const hunks: DiffHunk[] = [];
+  let oldLine = 0;
+  let newLine = 0;
+  const lines = patch.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  for (const line of lines) {
+    const start = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line);
+    if (start) {
+      oldLine = Number(start[1]);
+      newLine = Number(start[2]);
+      hunks.push({ header: start[3]!.trim(), lines: [] });
+      continue;
+    }
+    const hunk = hunks.at(-1);
+    if (!hunk) continue; // file headers
+    const text = line.slice(1);
+    if (line[0] === '+') hunk.lines.push({ kind: 'add', text, oldLine: null, newLine: newLine++ });
+    else if (line[0] === '-') hunk.lines.push({ kind: 'del', text, oldLine: oldLine++, newLine: null });
+    else if (line[0] === ' ') hunk.lines.push({ kind: 'same', text, oldLine: oldLine++, newLine: newLine++ });
+  }
+  return hunks;
+}

@@ -1,0 +1,69 @@
+import { spawn, execFileSync } from 'node:child_process';
+import { existsSync, realpathSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const killGroup = (pid: number, signal: NodeJS.Signals = 'SIGKILL'): void => {
+  try { process.kill(-pid, signal); } catch { /* already gone */ }
+};
+
+/** True only if `pid` is still the process we started. Numbers are reused by the system. */
+export function isOurProcess(pid: number, marker: string): boolean {
+  try {
+    return execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).includes(marker);
+  } catch {
+    return false;
+  }
+}
+
+const real = (p: string): string => (existsSync(p) ? realpathSync(p) : path.resolve(p));
+const nodePrefix = path.dirname(path.dirname(realpathSync(process.execPath)));
+export const canSandbox = process.platform === 'darwin' && existsSync('/usr/bin/sandbox-exec');
+
+/** Later rules win, so broad denials come first and exceptions after. */
+function profile(workdir: string, tmp: string, readable: string[]): string {
+  const sub = (p: string): string => `(subpath ${JSON.stringify(real(p))})`;
+  return [
+    '(version 1)', '(allow default)', '(deny network*)', '(deny mach-lookup)', '(deny appleevent-send)',
+    '(deny signal)', '(allow signal (target same-sandbox))', '(deny file-write*)',
+    `(deny file-read* ${sub(os.homedir())})`, '(allow file-read-metadata)',
+    `(allow file-read* ${[nodePrefix, workdir, tmp, ...readable].map(sub).join(' ')})`,
+    `(allow file-write* ${sub(workdir)} ${sub(tmp)} (literal "/dev/null"))`,
+  ].join('\n');
+}
+
+export interface RunOptions { cwd: string; tmp: string; readable: string[]; timeoutMs: number; signal: AbortSignal }
+const MAX_OUTPUT = 60_000;
+
+/**
+ * Run a check command on code an agent wrote. On macOS it has no network, cannot read the
+ * home folder and can only write to the task's own copy. It never sees the user's environment.
+ */
+export async function runCheck(command: string, o: RunOptions): Promise<{ ok: boolean; output: string; ms: number }> {
+  const started = performance.now();
+  const shell = ['/bin/sh', '-c', command];
+  const [bin, ...args] = canSandbox ? ['/usr/bin/sandbox-exec', '-p', profile(o.cwd, o.tmp, o.readable), ...shell] : shell;
+  return await new Promise((resolve) => {
+    const child = spawn(bin!, args, {
+      cwd: o.cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { PATH: [path.dirname(realpathSync(process.execPath)), nodePrefix + '/bin', '/usr/bin', '/bin'].join(':'), HOME: real(o.tmp), TMPDIR: real(o.tmp), LANG: 'en_US.UTF-8', CI: '1', NO_COLOR: '1' },
+    });
+    let output = '';
+    let reason = '';
+    const collect = (d: Buffer): void => { output = (output + d.toString('utf8')).slice(-MAX_OUTPUT); };
+    const stop = (why: string) => (): void => { reason ||= why; if (child.pid) killGroup(child.pid); };
+    const timer = setTimeout(stop(`Stopped after ${Math.round(o.timeoutMs / 1000)} seconds`), o.timeoutMs);
+    const onAbort = stop('Cancelled');
+    if (o.signal.aborted) onAbort(); else o.signal.addEventListener('abort', onAbort, { once: true });
+    child.stdout.on('data', collect);
+    child.stderr.on('data', collect);
+    child.on('exit', () => { if (child.pid) killGroup(child.pid); });
+    const finish = (code: number | null, extra = ''): void => {
+      clearTimeout(timer);
+      o.signal.removeEventListener('abort', onAbort);
+      resolve({ ok: code === 0 && !reason, output: [output.trimEnd(), reason || extra].filter(Boolean).join('\n'), ms: Math.round(performance.now() - started) });
+    };
+    child.on('error', (e) => finish(null, e.message));
+    child.on('close', (code) => finish(code));
+  });
+}

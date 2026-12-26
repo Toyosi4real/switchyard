@@ -1,0 +1,107 @@
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+import type { Action, NewTask, Snapshot } from '../shared/types.ts';
+import { UserError, type Engine } from './engine.ts';
+import { GitError } from './git.ts';
+import { canSandbox } from './process.ts';
+import type { Store } from './store.ts';
+
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+const ACTIONS: readonly string[] = ['cancel', 'retry', 'revise', 'approve', 'resolve', 'discard'] satisfies Action[];
+const MAX_BODY = 1_000_000;
+
+export interface ServerOptions { store: Store; engine: Engine; staticDir: string; claudeVersion: string | null }
+
+/**
+ * This server can edit code on the user's machine, so other websites must not reach it.
+ * Checking Host stops DNS rebinding. Checking Origin and requiring JSON stops cross-site requests.
+ */
+export function isTrusted(headers: http.IncomingHttpHeaders, method: string): boolean {
+  const host = headers.host ?? '';
+  if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return false;
+  if (headers.origin !== undefined && headers.origin !== `http://${host}`) return false;
+  if (headers['sec-fetch-site'] !== undefined && !['same-origin', 'none'].includes(headers['sec-fetch-site'] as string)) return false;
+  return method === 'GET' || (headers['content-type'] ?? '').startsWith('application/json');
+}
+
+async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    if ((size += chunk.length) > MAX_BODY) throw new UserError('That is too long');
+    chunks.push(chunk);
+  }
+  let body: unknown;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw new UserError('Invalid request'); }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new UserError('Invalid request');
+  return body as Record<string, unknown>;
+}
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+export function createServer({ store, engine, staticDir, claudeVersion }: ServerOptions): http.Server {
+  const stream = (req: http.IncomingMessage, res: http.ServerResponse, url: URL): void => {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+    // A browser that reconnects says which event it saw last, and gets everything it missed.
+    const after = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? 0) || 0;
+    const stop = store.subscribe(after, (event) => res.write(`id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`));
+    const beat = setInterval(() => res.write(': still here\n\n'), 20_000);
+    res.on('close', () => { stop(); clearInterval(beat); });
+  };
+
+  const api = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<unknown> => {
+    const [kind, id, verb] = url.pathname.slice('/api/'.length).split('/');
+    const route = `${req.method} ${kind}${id ? '/:id' : ''}${verb ? `/${verb}` : ''}`;
+    switch (route) {
+      case 'GET state': return { seq: store.lastSeq(), projects: store.projects(), tasks: store.tasks(), settings: store.settings(), claudeVersion, sandboxed: canSandbox } satisfies Snapshot;
+      case 'GET tasks/:id/activity': return store.activity(id!);
+      case 'GET tasks/:id/diff': return await engine.diff(id!);
+      case 'GET projects/:id/clashes': return await engine.clashes(id!);
+      case 'POST projects': { const b = await readJson(req); return await engine.addProject(text(b.path), text(b.target)); }
+      case 'POST sample': return await engine.addSample();
+      case 'POST settings': { engine.setParallel(Number((await readJson(req)).maxParallel)); return {}; }
+      case 'POST tasks': {
+        const b = await readJson(req);
+        const agent = b.agent === 'demo' ? 'demo' : 'claude';
+        const model = text(b.model);
+        if (!/^[\w.-]{1,80}$/.test(model) || model.startsWith('-')) throw new UserError('Choose a model');
+        return engine.addTask({ projectId: text(b.projectId), title: text(b.title), prompt: text(b.prompt), agent, model, check: text(b.check), budgetUsd: Number(b.budgetUsd) } satisfies NewTask);
+      }
+    }
+    if (req.method === 'POST' && kind === 'tasks' && id && verb && ACTIONS.includes(verb)) {
+      await engine.act(id, verb as Action, text((await readJson(req)).message));
+      return {};
+    }
+    res.statusCode = 404;
+    return { error: 'Not found' };
+  };
+
+  const file = async (res: http.ServerResponse, pathname: string): Promise<void> => {
+    const wanted = path.join(staticDir, path.normalize(pathname === '/' ? '/index.html' : pathname));
+    const body = wanted.startsWith(staticDir + path.sep) ? await fs.readFile(wanted).catch(() => null) : null;
+    if (!body) return void res.writeHead(404).end('Not found');
+    res.writeHead(200, {
+      'content-type': TYPES[path.extname(wanted)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-cache',
+      'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    }).end(body);
+  };
+
+  return http.createServer((req, res) => {
+    const handle = async (): Promise<void> => {
+      if (!isTrusted(req.headers, req.method ?? '')) return void res.writeHead(403).end('Forbidden');
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      if (!url.pathname.startsWith('/api/')) return await file(res, decodeURIComponent(url.pathname));
+      if (url.pathname === '/api/stream') return stream(req, res, url);
+      const body = await api(req, res, url);
+      res.setHeader('content-type', 'application/json');
+      res.setHeader('cache-control', 'no-store');
+      res.end(JSON.stringify(body));
+    };
+    handle().catch((error: unknown) => {
+      const expected = error instanceof UserError || error instanceof GitError;
+      if (!expected) console.error(error);
+      if (!res.headersSent) res.writeHead(expected ? 400 : 500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: expected ? (error as Error).message : 'Something went wrong. The terminal has details.' }));
+    });
+  });
+}
