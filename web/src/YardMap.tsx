@@ -27,6 +27,8 @@ export function YardMap({ tasks, target, clashes, onSelect }: { tasks: Task[]; t
   const start = 26 + shown.length * STEP + 16;
   const end = width - 34;
   const x = (reach: number): number => start + (end - start - merged.length * 26) * reach;
+  // On a phone the three stop names would run into each other, so only the last one is drawn.
+  const stops = x(0.55) - x(0.34) < 60 ? STOPS.slice(-1) : STOPS;
   const lanes = shown.map((task, i) => {
     const y = MAIN + (i + 1) * LANE;
     const leaves = 26 + (shown.length - 1 - i) * STEP;
@@ -42,7 +44,7 @@ export function YardMap({ tasks, target, clashes, onSelect }: { tasks: Task[]; t
     <div className="yard" ref={box} style={{ height }}>
       {width > 0 && (
         <svg width={width} height={height} aria-hidden="true">
-          {STOPS.map(([name, reach]) => <g key={name} className="stop"><line x1={x(reach)} x2={x(reach)} y1={MAIN + 16} y2={height - 14} /><text x={x(reach)} y={24}>{name}</text></g>)}
+          {stops.map(([name, reach]) => <g key={name} className="stop"><line x1={x(reach)} x2={x(reach)} y1={MAIN + 16} y2={height - 14} /><text x={x(reach)} y={24}>{name}</text></g>)}
           <line className="mainline" x1={8} x2={width - 8} y1={MAIN} y2={MAIN} />
           {lanes.map(({ task, y, stops, look, path }) => (
             <g key={task.id} className={`lane ${look}`}>

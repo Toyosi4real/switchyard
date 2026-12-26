@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { AppEvent, Task } from '../shared/types.ts';
 import { ClaudeAgent, claudeArgs, interpret } from '../server/agents/claude.ts';
 import { parseHunks } from '../server/git.ts';
 import { createServer, isTrusted } from '../server/http.ts';
+import { isOurProcess } from '../server/process.ts';
 import { hang, setup, write } from './helpers.ts';
 
 test('parses diffs, including lines that look like headers', () => {
@@ -105,4 +108,17 @@ test('serves the API and nothing outside its folder', async (t) => {
   const stream = await fetch(`${base}/api/stream?after=0`);
   const first = new TextDecoder().decode((await stream.body!.getReader().read()).value);
   assert.match(first, /^id: 1\ndata: \{"type":"project"/);
+});
+
+test('a leftover agent is still recognised when the first lookups fail', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'switchyard-ps-'));
+  const { PATH } = process.env;
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'our-marker'], { stdio: 'ignore' });
+  t.after(async () => { process.env.PATH = PATH; child.kill('SIGKILL'); await fs.rm(dir, { recursive: true, force: true }); });
+  // Fails once, then shows only a name, then answers properly.
+  await fs.writeFile(path.join(dir, 'ps'), `#!/bin/sh\necho x >> '${dir}/calls'\ncase $(wc -l < '${dir}/calls' | tr -d ' ') in 1) exit 1;; 2) echo '(node)';; *) PATH='${PATH}' exec ps "$@";; esac\n`, { mode: 0o755 });
+  process.env.PATH = `${dir}:${PATH}`;
+  assert.equal(isOurProcess(child.pid!, 'our-marker'), true);
+  assert.equal(isOurProcess(child.pid!, 'another-marker'), false);
+  assert.equal(isOurProcess(999_999_999, 'our-marker'), false);
 });

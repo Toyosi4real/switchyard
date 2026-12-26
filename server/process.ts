@@ -9,10 +9,25 @@ export const killGroup = (pid: number, signal: NodeJS.Signals = 'SIGKILL'): void
 
 /** True only if `pid` is still the process we started. Numbers are reused by the system. */
 export function isOurProcess(pid: number, marker: string): boolean {
+  // A busy system can fail to run `ps`, or show only a name in brackets. Giving up then would leave an agent running unseen, so ask again.
+  for (let attempt = 0; attempt < 6; attempt++) {
+    if (attempt > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    if (!isAlive(pid)) return false;
+    try {
+      const command = execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      if (command.includes(marker)) return true;
+      if (command !== '' && !command.startsWith('(')) return false;
+    } catch { /* ask again */ }
+  }
+  return false;
+}
+
+function isAlive(pid: number): boolean {
   try {
-    return execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).includes(marker);
-  } catch {
-    return false;
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 

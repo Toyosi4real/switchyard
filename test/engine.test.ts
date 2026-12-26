@@ -172,7 +172,7 @@ test('no changes and thrown errors both end in a clear failure', async (t) => {
   assert.match((await until(add(async () => { throw new Error('boom'); }).id, 'failed')).note, /boom/);
 });
 
-test('after a crash, stops the orphaned agent and lets the task continue', async (t) => {
+test('after a crash, stops the orphaned agent and lets the task continue', { timeout: 20_000 }, async (t) => {
   const { store, dataDir, agent, add, until } = await setup(t);
   const task = add(hang);
   await until(task.id, 'running');
@@ -180,6 +180,7 @@ test('after a crash, stops the orphaned agent and lets the task continue', async
   const { sessionId } = store.task(task.id)!;
   const orphan = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', sessionId], { detached: true, stdio: 'ignore' });
   const ended = new Promise((resolve) => orphan.on('exit', resolve));
+  t.after(() => orphan.kill('SIGKILL'));
   await sleep(100);
   store.update(task.id, { pid: orphan.pid! });
   const restarted = new Engine({ store, dataDir, agents: { claude: agent, demo: agent } });
