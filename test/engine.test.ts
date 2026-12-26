@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Engine } from '../server/engine.ts';
+import { Repo } from '../server/git.ts';
 import { FORCE } from '../shared/types.ts';
 import { canSandbox } from '../server/process.ts';
 import { git, hang, setup, write } from './helpers.ts';
@@ -44,6 +45,19 @@ test('several agents can start in the same repository at once', async (t) => {
   await Promise.all(tasks.map((x) => until(x.id, 'review')));
   await Promise.all(tasks.map((x) => engine.act(x.id, 'approve')));
   for (const x of tasks) await until(x.id, 'merged');
+});
+
+test('waits for a worktree that another program is still creating', async (t) => {
+  const { root, repo } = await setup(t);
+  const half = path.join(repo, '.git/worktrees/half');
+  await fs.mkdir(half, { recursive: true });
+  for (const [file, text] of [['gitdir', path.join(root, 'half/.git')], ['HEAD', 'ref: refs/heads/half'], ['commondir', '']] as const) await fs.writeFile(path.join(half, file), text);
+  assert.throws(() => git(repo, 'worktree', 'add', '-q', '--detach', path.join(root, 'plain')), /commondir/);
+  const adding = (await Repo.open(repo)).addDetached(path.join(root, 'mine'), 'main');
+  await sleep(60);
+  await fs.writeFile(path.join(half, 'commondir'), '../..\n');
+  await adding;
+  assert.equal(await read(path.join(root, 'mine'), 'b.txt'), 'bee\n');
 });
 
 test('merging never overwrites the user\'s uncommitted work', async (t) => {

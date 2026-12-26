@@ -11,7 +11,29 @@ interface Output { code: number; stdout: string; stderr: string }
 const SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'commit.gpgSign=false', '-c', 'core.quotePath=false'];
 const IDENTITY = { GIT_AUTHOR_NAME: 'Switchyard', GIT_AUTHOR_EMAIL: 'switchyard@localhost', GIT_COMMITTER_NAME: 'Switchyard', GIT_COMMITTER_EMAIL: 'switchyard@localhost' };
 
+/** One at a time per repository: Git reads every worktree's files, and stops with an error if another one is half made. */
+const worktreeQueues = new Map<string, Promise<unknown>>();
+const HALF_MADE = /failed to read .*worktrees.*commondir/;
+
 async function exec(args: string[], cwd: string, identity = false): Promise<Output> {
+  if (args[0] !== 'worktree') return await patient(args, cwd, identity);
+  const turn = (worktreeQueues.get(cwd) ?? Promise.resolve()).then(() => patient(args, cwd, identity));
+  const settled = turn.catch(() => { /* the caller hears about it */ });
+  worktreeQueues.set(cwd, settled);
+  void settled.then(() => { if (worktreeQueues.get(cwd) === settled) worktreeQueues.delete(cwd); });
+  return await turn;
+}
+
+/** Other Git commands, and the user's own, can still meet a half-made worktree. It is ready moments later. */
+async function patient(args: string[], cwd: string, identity: boolean): Promise<Output> {
+  for (let attempt = 1; ; attempt++) {
+    const output = await start(args, cwd, identity);
+    if (output.code === 0 || attempt === 8 || !HALF_MADE.test(output.stderr)) return output;
+    await new Promise((resolve) => setTimeout(resolve, 25 * attempt));
+  }
+}
+
+async function start(args: string[], cwd: string, identity: boolean): Promise<Output> {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
   return await new Promise((resolve, reject) => {
     const child = spawn('git', [...SAFE, ...args], { cwd, env: { ...env, ...(identity ? IDENTITY : {}), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] });
