@@ -58,5 +58,12 @@ export async function setup(t: TestContext) {
     };
     if (!look()) stop = store.subscribe(store.lastSeq(), () => { look(); });
   });
-  return { root, repo, dataDir, store, engine, agent, project, add, until };
+  /** A task counts as running while its copy of the code is still being made. This waits for the agent itself. */
+  const started = async (id: string, runs = 1): Promise<void> => {
+    for (const end = Date.now() + 15_000; store.task(id)!.runs < runs;) {
+      if (Date.now() > end) throw new Error(`The agent did not start: ${store.task(id)!.note}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+  return { root, repo, dataDir, store, engine, agent, project, add, until, started };
 }

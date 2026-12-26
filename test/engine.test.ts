@@ -150,14 +150,12 @@ test('review comments continue the same conversation', async (t) => {
 });
 
 test('cancel, continue and discard', async (t) => {
-  const { repo, engine, agent, add, until } = await setup(t);
+  const { repo, engine, agent, add, started } = await setup(t);
   const task = add(hang);
-  await until(task.id, 'running');
-  await sleep(100);
+  await started(task.id);
   await engine.act(task.id, 'cancel');
   await engine.act(task.id, 'retry');
-  await until(task.id, 'running');
-  await sleep(100);
+  await started(task.id, 2);
   assert.equal(agent.prompts.at(-1)!.resume, true);
   await assert.rejects(engine.act(task.id, 'approve'), /no longer possible/);
   await engine.act(task.id, 'cancel');
@@ -173,10 +171,9 @@ test('no changes and thrown errors both end in a clear failure', async (t) => {
 });
 
 test('after a crash, stops the orphaned agent and lets the task continue', { timeout: 20_000 }, async (t) => {
-  const { store, dataDir, agent, add, until } = await setup(t);
+  const { store, dataDir, agent, add, started } = await setup(t);
   const task = add(hang);
-  await until(task.id, 'running');
-  await sleep(100);
+  await started(task.id);
   const { sessionId } = store.task(task.id)!;
   const orphan = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', sessionId], { detached: true, stdio: 'ignore' });
   const ended = new Promise((resolve) => orphan.on('exit', resolve));
@@ -191,9 +188,9 @@ test('after a crash, stops the orphaned agent and lets the task continue', { tim
 });
 
 test('never kills a process that only shares the old number', async (t) => {
-  const { store, dataDir, agent, add, until } = await setup(t);
+  const { store, dataDir, agent, add, started } = await setup(t);
   const task = add(hang);
-  await until(task.id, 'running');
+  await started(task.id);
   const stranger = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
   t.after(() => stranger.kill());
   await sleep(100);
