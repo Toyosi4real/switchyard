@@ -113,7 +113,14 @@ test('serves the API and nothing outside its folder', async (t) => {
   t.after(() => { server.closeAllConnections(); server.close(); });
   const { port } = server.address() as { port: number };
   const base = `http://127.0.0.1:${port}`;
-  assert.equal(await (await fetch(base)).text(), 'APP');
+  const page = await fetch(base);
+  assert.equal(await page.text(), 'APP');
+  assert.equal(page.headers.get('cache-control'), 'no-cache', 'the page is always asked for again, since it names the current files');
+  await fs.mkdir(path.join(root, 'dist/assets'));
+  await fs.writeFile(path.join(root, 'dist/assets/index-abc123.js'), '1');
+  const asset = await fetch(`${base}/assets/index-abc123.js`);
+  assert.equal(asset.headers.get('content-type'), 'text/javascript');
+  assert.match(asset.headers.get('cache-control')!, /immutable/, 'files named after their contents are kept');
   const raw = await new Promise<number>((resolve) => http.get({ port, host: '127.0.0.1', path: '/..%2fsecret.txt' }, (r) => { r.resume(); resolve(r.statusCode!); }));
   assert.equal(raw, 404);
   assert.equal((await fetch(`${base}/%E0%A4%A`)).status, 400, 'a path that cannot be decoded is the sender\'s mistake');

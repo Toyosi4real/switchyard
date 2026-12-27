@@ -82,8 +82,10 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
     // Without this, starting the server before the first build shows a bare "Not found" at the address it just printed.
     if (!body && pathname === '/') return void res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' }).end('The interface has not been built yet. Run "npm run build", or start Switchyard with "npm start", then reload this page.');
     if (!body) return void res.writeHead(404).end('Not found');
+    // The build names everything in assets/ after its contents, so those never change. The page that names them must stay fresh.
+    const fixed = path.relative(staticDir, wanted).startsWith('assets' + path.sep);
     res.writeHead(200, {
-      'content-type': TYPES[path.extname(wanted)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-cache',
+      'content-type': TYPES[path.extname(wanted)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': fixed ? 'max-age=31536000, immutable' : 'no-cache',
       'content-security-policy': "default-src 'none'; font-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     }).end(body);
   };
