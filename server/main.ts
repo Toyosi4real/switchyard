@@ -12,6 +12,10 @@ import { Store } from './store.ts';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = path.resolve(process.env.SWITCHYARD_HOME ?? path.join(os.homedir(), '.switchyard'));
 const port = Number(process.env.PORT ?? 4317);
+if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+  console.error(`PORT must be a whole number from 1 to 65535, not "${process.env.PORT}".`);
+  process.exit(1);
+}
 fs.mkdirSync(path.join(dataDir, 'worktrees'), { recursive: true, mode: 0o700 });
 
 const store = new Store(path.join(dataDir, 'switchyard.sqlite'));
