@@ -10,7 +10,7 @@ export function Changes({ task, comments, onComments }: { task: Task; comments: 
   const { data: files, error } = useLoaded(`${task.id}:${task.head}:${task.status === 'merged' ? task.mergeCommit : task.status === 'discarded'}`, () => api.diff(task.id));
   if (error) return <p className="error">{error}</p>;
   if (!files) return <p className="quiet pad">Loading changes</p>;
-  if (files.length === 0) return <p className="quiet pad">{task.status === 'discarded' ? 'This work was discarded.' : 'No changes yet. They appear here when the agent finishes.'}</p>;
+  if (files.length === 0) return <p className="quiet pad">{task.status === 'discarded' ? 'This work was discarded.' : task.status === 'failed' && task.head ? 'The agent finished without changing any files.' : 'No changes yet. They appear here when the agent finishes.'}</p>;
   return (
     <div className="changes">
       {files.length > 1 && <nav aria-label="Changed files">{files.map((f, i) => { const cut = f.path.lastIndexOf('/') + 1; return <button key={f.path} onClick={() => document.getElementById(`file-${i}`)?.scrollIntoView({ block: 'start' })}><span className="title">{f.path.slice(cut)}<small>{f.path.slice(0, cut)}</small></span><Delta stats={f} /></button>; })}</nav>}
