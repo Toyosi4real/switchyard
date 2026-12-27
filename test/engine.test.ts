@@ -254,6 +254,30 @@ test('after a crash, stops the orphaned agent and lets the task continue', { tim
   assert.equal(store.task(task.id)!.status, 'interrupted');
 });
 
+test('after a crash during a merge, asks Git whether it landed', async (t) => {
+  const { repo, store, dataDir, agent, add, until } = await setup(t);
+  const landed = add(write('a.txt', 'landed\n'));
+  const lost = add(write('b.txt', 'lost\n'));
+  const { head } = await until(landed.id, 'review');
+  const unmerged = (await until(lost.id, 'review')).head;
+  // The branch moved, but the crash came before the task was marked as merged.
+  git(repo, 'merge', '-q', '--no-ff', '-m', 'merge', head);
+  store.update(landed.id, { status: 'merging', mergeCommit: git(repo, 'rev-parse', 'HEAD') });
+  // Here the merged commit was made, but the branch never reached it.
+  store.update(lost.id, { status: 'merging', mergeCommit: unmerged });
+  const restarted = new Engine({ store, dataDir, agents: { claude: agent, demo: agent } });
+  t.after(() => restarted.shutdown());
+  restarted.recover();
+  await until(landed.id, 'merged');
+  assert.match((await until(lost.id, 'review')).note, /interrupted/);
+  // Its copy and branch are cleared away just after it is marked as merged.
+  while (git(repo, 'branch', '--list', 'switchyard/*').split('\n').length > 1) await sleep(10);
+  await assert.rejects(fs.access(landed.worktree));
+  assert.equal(await read(repo, 'b.txt'), 'bee\n');
+  await restarted.act(lost.id, 'approve');
+  assert.equal(await read(repo, 'b.txt'), 'lost\n');
+});
+
 test('never kills a process that only shares the old number', async (t) => {
   const { store, dataDir, agent, add, started } = await setup(t);
   const task = add(hang);
