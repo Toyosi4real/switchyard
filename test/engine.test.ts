@@ -27,6 +27,15 @@ test('work stays out of the user\'s folder until it is approved', async (t) => {
   await assert.rejects(fs.access(task.worktree));
 });
 
+test('a project path may start with ~ for the home folder', async (t) => {
+  const { root, engine, project } = await setup(t);
+  const { HOME } = process.env;
+  t.after(() => { process.env.HOME = HOME; });
+  process.env.HOME = root;
+  assert.equal((await engine.addProject(' ~/repo ')).id, project.id);
+  await assert.rejects(engine.addProject('~other/repo'), /full path/);
+});
+
 test('runs only as many agents as allowed, then starts the next', async (t) => {
   const { store, engine, add, until } = await setup(t);
   engine.setParallel(2);

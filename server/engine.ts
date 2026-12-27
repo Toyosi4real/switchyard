@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { canDo, isActive, FORCE, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task } from '../shared/types.ts';
 import type { Agent } from './agents/agent.ts';
@@ -62,7 +63,9 @@ export class Engine {
   }
 
   async addProject(dir: string, target?: string): Promise<Project> {
-    const repo = await Repo.open(dir.trim());
+    const typed = dir.trim();
+    // Only a shell turns ~ into the home folder, and this path was typed into a form.
+    const repo = await Repo.open(typed === '~' || typed.startsWith('~/') ? path.join(os.homedir(), typed.slice(1)) : typed);
     const branch = target?.trim() || await repo.currentBranch();
     if (!branch) throw new UserError('Check out a branch in that repository first');
     await repo.resolve(`refs/heads/${branch}`).catch(() => { throw new UserError(`Branch ${branch} has no commits yet`); });
