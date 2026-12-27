@@ -4,7 +4,8 @@ import type { Action, AppEvent, Clash, FileDiff, LoggedActivity, NewTask, Projec
 async function request<T>(url: string, body?: unknown): Promise<T> {
   const response = await fetch(url, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     .catch(() => { throw new Error('Switchyard is not answering. Check that it is still running in the terminal.'); });
-  const data = await response.json() as T & { error?: string };
+  // A refused request is answered in plain text, which would otherwise surface as a JSON parsing error.
+  const data = await response.json().catch(() => { throw new Error(`Switchyard refused the request (${response.status}). Open it at the address shown in the terminal.`); }) as T & { error?: string };
   if (!response.ok) throw new Error(data.error ?? 'Something went wrong');
   return data;
 }
