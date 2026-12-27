@@ -141,6 +141,30 @@ test('catches two changes that pass alone but break together', async (t) => {
   assert.equal(git(repo, 'worktree', 'list').split('\n').length, 2);
 });
 
+test('a merge works even when a crash left an earlier trial copy behind', async (t) => {
+  const { repo, dataDir, engine, store, add, until } = await setup(t);
+  const first = add(write('b.txt', 'changed\n'));
+  const task = add(write('a.txt', 'changed\n'), { check: 'true' });
+  await until(first.id, 'review');
+  await until(task.id, 'review');
+  await engine.act(first.id, 'approve');
+  const trial = path.join(dataDir, 'worktrees', `merge-${task.id}`);
+  await (await Repo.open(repo)).addDetached(trial, 'main');
+  await engine.act(task.id, 'approve');
+  assert.equal(store.task(task.id)!.status, 'merged', store.task(task.id)!.note);
+  await assert.rejects(fs.access(trial));
+  // The same, when only the folder survived and Git no longer knows it.
+  const second = add(write('b.txt', 'again\n'));
+  const third = add(write('a.txt', 'again\n'), { check: 'true' });
+  await until(second.id, 'review');
+  await until(third.id, 'review');
+  await engine.act(second.id, 'approve');
+  await fs.mkdir(path.join(dataDir, 'worktrees', `merge-${third.id}`));
+  await fs.writeFile(path.join(dataDir, 'worktrees', `merge-${third.id}`, 'stale.txt'), 'x');
+  await engine.act(third.id, 'approve');
+  assert.equal(store.task(third.id)!.status, 'merged', store.task(third.id)!.note);
+});
+
 test('work that fails its check is only merged when the person insists', async (t) => {
   const { repo, engine, store, add, until } = await setup(t);
   const task = add(write('a.txt', 'broken\n'), { check: 'exit 1' });

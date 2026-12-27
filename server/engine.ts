@@ -269,6 +269,9 @@ export class Engine {
       if (conflicts.length > 0) return back(`This conflicts with ${project.target} in ${conflicts.join(', ')}. Ask the agent to resolve it.`);
       const commit = await repo.commitTree(tree, [tip, task.head], `Merge "${task.title}"`);
       if (task.check && !force && await repo.mergeBase(tip, task.head) !== tip) {
+        // A crash during an earlier attempt can leave this copy behind, and Git will not reuse the folder.
+        await repo.removeWorktree(trial);
+        await fs.rm(trial, { recursive: true, force: true });
         await repo.addDetached(trial, commit);
         const result = await this.#check(task.check, trial, project, new AbortController().signal);
         if (!result.ok) return back(`This works alone, but the check fails once it is combined with ${project.target}.`, { checkResult: { ...result, where: 'merged' } });
