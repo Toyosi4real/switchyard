@@ -65,18 +65,23 @@ export async function runCheck(command: string, o: RunOptions): Promise<{ ok: bo
     });
     let output = '';
     let reason = '';
-    const collect = (d: Buffer): void => { output = (output + d.toString('utf8')).slice(-MAX_OUTPUT); };
+    let cut = false;
+    const collect = (text: string): void => {
+      output += text;
+      if (output.length > MAX_OUTPUT) { cut = true; output = output.slice(-MAX_OUTPUT); }
+    };
     const stop = (why: string) => (): void => { reason ||= why; if (child.pid) killGroup(child.pid); };
     const timer = setTimeout(stop(`Stopped after ${Math.round(o.timeoutMs / 1000)} seconds`), o.timeoutMs);
     const onAbort = stop('Cancelled');
     if (o.signal.aborted) onAbort(); else o.signal.addEventListener('abort', onAbort, { once: true });
-    child.stdout.on('data', collect);
-    child.stderr.on('data', collect);
+    // As text, so that a character split between two reads is not turned into two broken ones.
+    child.stdout.setEncoding('utf8').on('data', collect);
+    child.stderr.setEncoding('utf8').on('data', collect);
     child.on('exit', () => { if (child.pid) killGroup(child.pid); });
     const finish = (code: number | null, extra = ''): void => {
       clearTimeout(timer);
       o.signal.removeEventListener('abort', onAbort);
-      resolve({ ok: code === 0 && !reason, output: [output.trimEnd(), reason || extra].filter(Boolean).join('\n'), ms: Math.round(performance.now() - started) });
+      resolve({ ok: code === 0 && !reason, output: [cut ? '[The start of the output is not shown]' : '', output.trimEnd(), reason || extra].filter(Boolean).join('\n'), ms: Math.round(performance.now() - started) });
     };
     child.on('error', (e) => finish(null, e.message));
     child.on('close', (code) => finish(code));

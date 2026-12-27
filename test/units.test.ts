@@ -9,7 +9,7 @@ import type { AppEvent, Task } from '../shared/types.ts';
 import { ClaudeAgent, claudeArgs, interpret } from '../server/agents/claude.ts';
 import { parseHunks } from '../server/git.ts';
 import { createServer, isTrusted } from '../server/http.ts';
-import { isOurProcess } from '../server/process.ts';
+import { isOurProcess, runCheck } from '../server/process.ts';
 import { hang, setup, write } from './helpers.ts';
 
 test('parses diffs, including lines that look like headers', () => {
@@ -142,6 +142,18 @@ test('says how to build the interface when it has not been built', async (t) => 
   assert.match(await home.text(), /npm run build/);
   assert.equal((await fetch(`${base}/assets/app.js`)).status, 404);
   assert.equal((await fetch(`${base}/api/state`)).status, 200, 'the API does not need the interface');
+});
+
+test('long check output keeps its end, says that the start is missing, and stays readable', async (t) => {
+  const { root } = await setup(t);
+  const tmp = path.join(root, 'tmp');
+  await fs.mkdir(tmp);
+  const run = (command: string) => runCheck(command, { cwd: root, tmp, readable: [], timeoutMs: 20_000, signal: new AbortController().signal });
+  const long = await run(`node -e "process.stdout.write('x' + 'é'.repeat(100000) + 'END')"`);
+  assert.equal(long.ok, true);
+  assert.match(long.output, /^\[The start of the output is not shown\]\né+END$/);
+  assert.ok(!long.output.includes('\ufffd'), 'a character split between two reads is put back together');
+  assert.equal((await run('echo short')).output, 'short');
 });
 
 test('a leftover agent is still recognised when the first lookups fail', async (t) => {
