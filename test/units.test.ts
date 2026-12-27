@@ -75,6 +75,14 @@ test('impossible status changes are refused', async (t) => {
   assert.throws(() => store.update(task.id, { status: 'merged' }), /cannot go from running to merged/);
 });
 
+test('the number of agents at once must be a whole number from 1 to 12', async (t) => {
+  const { store, engine } = await setup(t);
+  for (const bad of [0, 13, 2.5, -1, Number.NaN, Number.POSITIVE_INFINITY]) assert.throws(() => engine.setParallel(bad), /between 1 and 12/, String(bad));
+  assert.equal(store.settings().maxParallel, 3, 'a refused value changes nothing');
+  engine.setParallel(12);
+  assert.equal(store.settings().maxParallel, 12);
+});
+
 test('only this app may talk to the server', () => {
   const json = { 'content-type': 'application/json' };
   const ok = { host: 'localhost:4317', origin: 'http://localhost:4317' };
