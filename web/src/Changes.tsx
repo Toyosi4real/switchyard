@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { DiffLine, FileDiff, Task } from '../../shared/types.ts';
 import { api, useLoaded } from './api.ts';
 import { Code } from './highlight.tsx';
@@ -22,11 +22,17 @@ export function Changes({ task, comments, onComments }: { task: Task; comments: 
 function File({ id, file, comments, onComments }: { id: string; file: FileDiff; comments: Comment[]; onComments: ((c: Comment[]) => void) | null }) {
   const [writing, setWriting] = useState<string | null>(null);
   const [text, setText] = useState('');
+  const opener = useRef<HTMLButtonElement>(null);
   const keyOf = (l: DiffLine): string => (l.newLine !== null ? `new:${l.newLine}` : `old:${l.oldLine}`);
   const save = (l: DiffLine) => {
     if (text.trim()) onComments?.([...comments, { file: file.path, line: (l.newLine ?? l.oldLine)!, side: l.newLine !== null ? 'new' : 'old', quote: l.text, text: text.trim() }]);
+    close();
+  };
+  // Back to the line it was opened from, or someone using the keyboard would start again from the top of the page.
+  const close = () => {
     setWriting(null);
     setText('');
+    opener.current?.focus();
   };
   return (
     <details className="file" id={id} open>
@@ -44,7 +50,7 @@ function File({ id, file, comments, onComments }: { id: string; file: FileDiff; 
                 <div key={key}>
                   <div className={`line ${l.kind}`}>
                     {onComments
-                      ? <button className="num" aria-label={`Comment on ${l.newLine === null ? 'removed ' : ''}line ${l.newLine ?? l.oldLine}`} onClick={() => { setWriting(key); setText(''); }}>{l.newLine ?? l.oldLine}</button>
+                      ? <button className="num" aria-label={`Comment on ${l.newLine === null ? 'removed ' : ''}line ${l.newLine ?? l.oldLine}`} onClick={(e) => { opener.current = e.currentTarget; setWriting(key); setText(''); }}>{l.newLine ?? l.oldLine}</button>
                       : <span className="num">{l.newLine ?? l.oldLine}</span>}
                     <span className="sign" aria-hidden="true">{{ add: '+', del: '−', same: ' ' }[l.kind]}</span>
                     <Code text={l.text} path={file.path} />
@@ -52,8 +58,8 @@ function File({ id, file, comments, onComments }: { id: string; file: FileDiff; 
                   {mine.map((c, n) => <p key={n} className="comment">{c.text} <button className="link" onClick={() => onComments?.(comments.filter((x) => x !== c))}>Remove</button></p>)}
                   {writing === key && (
                     <form className="comment" onSubmit={(e) => { e.preventDefault(); save(l); }}>
-                      <textarea aria-label="Comment" rows={2} autoFocus value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setWriting(null); if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save(l); }} />
-                      <div className="row"><button className="primary" disabled={!text.trim()}>Add comment</button><button type="button" onClick={() => setWriting(null)}>Cancel</button></div>
+                      <textarea aria-label="Comment" rows={2} autoFocus value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save(l); }} />
+                      <div className="row"><button className="primary" disabled={!text.trim()}>Add comment</button><button type="button" onClick={close}>Cancel</button></div>
                     </form>
                   )}
                 </div>
