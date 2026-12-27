@@ -12,7 +12,8 @@ import type { Store } from './store.ts';
 /** A mistake the person can fix. Its message is shown to them as it is. */
 export class UserError extends Error {}
 
-const slug = (title: string): string => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'task';
+// Trimmed after shortening, because the cut can land just after a hyphen.
+const slug = (title: string): string => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 40).replace(/-$/, '') || 'task';
 const CHECK_TIMEOUT_MS = 5 * 60_000;
 const MARKER = /^(<{7}|>{7}) /m;
 

@@ -91,6 +91,16 @@ test('the spending limit must be at least one cent and at most $100', async (t) 
   assert.equal(add(hang, { budgetUsd: 100 }).budgetUsd, 100);
 });
 
+test('branch names are made from the title and stay tidy', async (t) => {
+  const { add } = await setup(t);
+  const name = (title: string): string => add(hang, { title }).branch.replace(/-[0-9a-f]{6}$/, '');
+  assert.equal(name('Fix the login redirect!'), 'switchyard/fix-the-login-redirect');
+  assert.equal(name(`${'a'.repeat(39)} and more`), `switchyard/${'a'.repeat(39)}`, 'a long title is not cut just after a hyphen');
+  assert.equal(name(`${'a'.repeat(40)} and more`), `switchyard/${'a'.repeat(40)}`);
+  assert.equal(name('  ¿Qué?  '), 'switchyard/qu');
+  assert.equal(name('日本語'), 'switchyard/task');
+});
+
 test('only this app may talk to the server', () => {
   const json = { 'content-type': 'application/json' };
   const ok = { host: 'localhost:4317', origin: 'http://localhost:4317' };
