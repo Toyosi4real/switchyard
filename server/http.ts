@@ -79,6 +79,8 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
   const file = async (res: http.ServerResponse, pathname: string): Promise<void> => {
     const wanted = path.join(staticDir, path.normalize(pathname === '/' ? '/index.html' : pathname));
     const body = wanted.startsWith(staticDir + path.sep) ? await fs.readFile(wanted).catch(() => null) : null;
+    // Without this, starting the server before the first build shows a bare "Not found" at the address it just printed.
+    if (!body && pathname === '/') return void res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' }).end('The interface has not been built yet. Run "npm run build", or start Switchyard with "npm start", then reload this page.');
     if (!body) return void res.writeHead(404).end('Not found');
     res.writeHead(200, {
       'content-type': TYPES[path.extname(wanted)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-cache',

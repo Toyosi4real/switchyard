@@ -131,6 +131,19 @@ test('serves the API and nothing outside its folder', async (t) => {
   assert.match(first, /^id: 1\ndata: \{"type":"project"/);
 });
 
+test('says how to build the interface when it has not been built', async (t) => {
+  const { root, store, engine } = await setup(t);
+  const server = createServer({ store, engine, staticDir: path.join(root, 'missing'), claudeVersion: null });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const home = await fetch(base);
+  assert.equal(home.status, 503);
+  assert.match(await home.text(), /npm run build/);
+  assert.equal((await fetch(`${base}/assets/app.js`)).status, 404);
+  assert.equal((await fetch(`${base}/api/state`)).status, 200, 'the API does not need the interface');
+});
+
 test('a leftover agent is still recognised when the first lookups fail', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'switchyard-ps-'));
   const { PATH } = process.env;
