@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { FORCE, canDo, isActive, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
 import { api, useLoaded } from './api.ts';
 import { Changes, type Comment } from './Changes.tsx';
@@ -31,6 +31,16 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, onBac
       if (action === 'revise' || action === 'resolve' || action === 'retry') setChosen(null);
     } catch (e) { setError((e as Error).message); }
     setBusy(null);
+  };
+  const tabs = (['changes', 'activity', 'check'] as const).filter((t) => t !== 'check' || task.check);
+  // The arrow keys move between tabs, so that Tab itself goes straight on to the panel.
+  const arrows = (e: KeyboardEvent): void => {
+    const at = tabs.indexOf(tab);
+    const next = { ArrowRight: tabs[(at + 1) % tabs.length], ArrowLeft: tabs.at(at - 1), Home: tabs[0], End: tabs.at(-1) }[e.key];
+    if (!next) return;
+    e.preventDefault();
+    setChosen(next);
+    document.getElementById(`tab-${next}`)?.focus();
   };
   const feedback = [message.trim(), ...comments.map((c) => `${c.file}:${c.line} (${c.quote.trim().slice(0, 120)})\n${c.text}`)].filter(Boolean).join('\n\n');
   const conflicted = /^This conflicts with/.test(task.note);
@@ -68,9 +78,9 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, onBac
             : <button disabled={busy !== null} onClick={() => setConfirming('discard')}>Discard</button>)}
         </div>
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="tabs" role="tablist" aria-label="Task details">
-          {(['changes', 'activity', 'check'] as const).filter((t) => t !== 'check' || task.check).map((t) => (
-            <button key={t} role="tab" id={`tab-${t}`} aria-selected={tab === t} aria-controls="panel" onClick={() => setChosen(t)}>
+        <div className="tabs" role="tablist" aria-label="Task details" onKeyDown={arrows}>
+          {tabs.map((t) => (
+            <button key={t} role="tab" id={`tab-${t}`} aria-selected={tab === t} aria-controls="panel" tabIndex={tab === t ? 0 : -1} onClick={() => setChosen(t)}>
               {{ changes: 'Changes', activity: 'Activity', check: 'Check' }[t]}{t === 'changes' && !!task.stats?.files && <small>{task.stats.files}</small>}{t === 'check' && task.checkResult && <small className={task.checkResult.ok ? 'good' : 'bad'}>{task.checkResult.ok ? 'passed' : 'failed'}</small>}
             </button>
           ))}
