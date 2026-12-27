@@ -85,6 +85,7 @@ export class Engine {
   addTask(input: NewTask): Task {
     if (!this.#store.project(input.projectId)) throw new UserError('Unknown project');
     if (!input.title.trim() || !input.prompt.trim()) throw new UserError('A task needs a title and instructions');
+    if (input.title.trim().length > 120) throw new UserError('A title can be at most 120 characters');
     if (!(input.budgetUsd > 0 && input.budgetUsd <= 100)) throw new UserError('The spending limit must be between $0 and $100');
     const id = randomUUID();
     const task: Task = {

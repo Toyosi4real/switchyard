@@ -105,6 +105,10 @@ test('serves the API and nothing outside its folder', async (t) => {
   const bad = await post('/api/tasks', { projectId: project.id, title: 'x', prompt: 'y', model: '--evil', budgetUsd: 1 });
   assert.equal(bad.status, 400);
   assert.match((await bad.json() as { error: string }).error, /Choose a model/);
+  const long = await post('/api/tasks', { projectId: project.id, title: 'x'.repeat(121), prompt: 'y', agent: 'demo', model: 'm', budgetUsd: 1 });
+  assert.equal(long.status, 400);
+  assert.match((await long.json() as { error: string }).error, /at most 120 characters/);
+  assert.equal(store.tasks().length, 0);
   assert.equal((await post('/api/projects', { path: '/' })).status, 400);
   const stream = await fetch(`${base}/api/stream?after=0`);
   const first = new TextDecoder().decode((await stream.body!.getReader().read()).value);
