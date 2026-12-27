@@ -36,6 +36,24 @@ test('a project path may start with ~ for the home folder', async (t) => {
   await assert.rejects(engine.addProject('~other/repo'), /full path/);
 });
 
+test('explains why a folder cannot be opened as a project', async (t) => {
+  const { root, repo, store, engine, project } = await setup(t);
+  await assert.rejects(engine.addProject('repo'), /full path/);
+  await assert.rejects(engine.addProject(''), /full path/);
+  await assert.rejects(engine.addProject(root), /not a Git repository/);
+  await assert.rejects(engine.addProject(path.join(root, 'nowhere')), /not a Git repository/);
+  const empty = path.join(root, 'empty');
+  await fs.mkdir(empty);
+  git(empty, 'init', '-q', '-b', 'main');
+  await assert.rejects(engine.addProject(empty), /main has no commits yet/);
+  await assert.rejects(engine.addProject(repo, 'no-such-branch'), /no-such-branch/);
+  await fs.mkdir(path.join(repo, 'sub'));
+  assert.equal((await engine.addProject(path.join(repo, 'sub'))).id, project.id, 'a folder inside a project is that project');
+  git(repo, 'checkout', '-q', '--detach');
+  await assert.rejects(engine.addProject(repo), /Check out a branch/);
+  assert.equal(store.projects().length, 1);
+});
+
 test('runs only as many agents as allowed, then starts the next', async (t) => {
   const { store, engine, add, until } = await setup(t);
   engine.setParallel(2);
