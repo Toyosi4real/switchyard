@@ -26,6 +26,8 @@ Open <http://localhost:4317> and choose **Try the sample project**. It uses a sc
 
 Real agents use your Claude Code plan or API credit. Every task has a spending limit per run.
 
+Press <kbd>⌘K</kbd> (<kbd>Ctrl</kbd> <kbd>K</kbd> elsewhere) to search tasks, start a new one or switch project from the keyboard.
+
 ## How it works
 
 ```
@@ -65,7 +67,8 @@ An agent's output is treated as untrusted.
 ## Development
 
 ```sh
-npm run check   # types, tests and build
+npm run check                    # types, tests and build
+node --test test/units.test.ts   # one test file
 ```
 
 | File | Job |
