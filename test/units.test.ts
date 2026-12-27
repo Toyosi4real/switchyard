@@ -83,6 +83,14 @@ test('the number of agents at once must be a whole number from 1 to 12', async (
   assert.equal(store.settings().maxParallel, 12);
 });
 
+test('the spending limit must be at least one cent and at most $100', async (t) => {
+  const { store, add } = await setup(t);
+  for (const bad of [0, 0.004, -1, 100.01, Number.NaN]) assert.throws(() => add(hang, { budgetUsd: bad }), /between \$0\.01 and \$100/, String(bad));
+  assert.equal(store.tasks().length, 0);
+  assert.equal(add(hang, { budgetUsd: 0.01 }).budgetUsd, 0.01);
+  assert.equal(add(hang, { budgetUsd: 100 }).budgetUsd, 100);
+});
+
 test('only this app may talk to the server', () => {
   const json = { 'content-type': 'application/json' };
   const ok = { host: 'localhost:4317', origin: 'http://localhost:4317' };
