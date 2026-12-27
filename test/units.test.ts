@@ -100,6 +100,7 @@ test('serves the API and nothing outside its folder', async (t) => {
   assert.equal(await (await fetch(base)).text(), 'APP');
   const raw = await new Promise<number>((resolve) => http.get({ port, host: '127.0.0.1', path: '/..%2fsecret.txt' }, (r) => { r.resume(); resolve(r.statusCode!); }));
   assert.equal(raw, 404);
+  assert.equal((await fetch(`${base}/%E0%A4%A`)).status, 400, 'a path that cannot be decoded is the sender\'s mistake');
   const post = (url: string, body: unknown) => fetch(base + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const bad = await post('/api/tasks', { projectId: project.id, title: 'x', prompt: 'y', model: '--evil', budgetUsd: 1 });
   assert.equal(bad.status, 400);

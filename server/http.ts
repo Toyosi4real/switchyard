@@ -90,7 +90,11 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
     const handle = async (): Promise<void> => {
       if (!isTrusted(req.headers, req.method ?? '')) return void res.writeHead(403).end('Forbidden');
       const url = new URL(req.url ?? '/', 'http://localhost');
-      if (!url.pathname.startsWith('/api/')) return await file(res, decodeURIComponent(url.pathname));
+      if (!url.pathname.startsWith('/api/')) {
+        let pathname: string;
+        try { pathname = decodeURIComponent(url.pathname); } catch { return void res.writeHead(400).end('Bad request'); }
+        return await file(res, pathname);
+      }
       if (url.pathname === '/api/stream') return stream(req, res, url);
       const body = await api(req, res, url);
       res.setHeader('content-type', 'application/json');
