@@ -174,6 +174,26 @@ test('a merge works even when a crash left an earlier trial copy behind', async 
   assert.equal(store.task(third.id)!.status, 'merged', store.task(third.id)!.note);
 });
 
+test('closing does not wait for a check on the merged result', async (t) => {
+  const { repo, dataDir, engine, store, add, until } = await setup(t);
+  const first = add(write('b.txt', 'changed\n'));
+  const task = add(write('a.txt', 'changed\n'), { check: 'case "$PWD" in *merge-*) sleep 30;; esac' });
+  await until(first.id, 'review');
+  await until(task.id, 'review');
+  await engine.act(first.id, 'approve');
+  const approving = engine.act(task.id, 'approve');
+  const trial = path.join(dataDir, 'worktrees', `merge-${task.id}`);
+  while (!await fs.access(path.join(trial, 'a.txt')).then(() => true, () => false)) await sleep(10);
+  const started = Date.now();
+  await engine.shutdown();
+  await approving;
+  assert.ok(Date.now() - started < 5000);
+  assert.equal(store.task(task.id)!.status, 'review');
+  assert.match(store.task(task.id)!.note, /closed/);
+  assert.equal(await read(repo, 'a.txt'), 'one\ntwo\nthree\n');
+  await assert.rejects(fs.access(trial));
+});
+
 test('work that fails its check is only merged when the person insists', async (t) => {
   const { repo, engine, store, add, until } = await setup(t);
   const task = add(write('a.txt', 'broken\n'), { check: 'exit 1' });

@@ -27,6 +27,8 @@ export class Engine {
   readonly #mergeQueues = new Map<string, Promise<unknown>>();
   readonly #clashCache = new Map<string, string[]>();
   #stopping = false;
+  /** Stops checks on merged results, which belong to no single run. */
+  readonly #closing = new AbortController();
 
   constructor({ store, dataDir, agents }: EngineOptions) {
     this.#store = store;
@@ -57,6 +59,7 @@ export class Engine {
 
   async shutdown(): Promise<void> {
     this.#stopping = true;
+    this.#closing.abort();
     for (const { controller } of this.#running.values()) controller.abort();
     await Promise.allSettled([...this.#running.values()].map((r) => r.done));
     await Promise.allSettled(this.#mergeQueues.values());
@@ -277,7 +280,8 @@ export class Engine {
         await repo.removeWorktree(trial);
         await fs.rm(trial, { recursive: true, force: true });
         await repo.addDetached(trial, commit);
-        const result = await this.#check(task.check, trial, project, new AbortController().signal);
+        const result = await this.#check(task.check, trial, project, this.#closing.signal);
+        if (this.#closing.signal.aborted) return back('Switchyard was closed during the merge. Approve again.');
         if (!result.ok) return back(`This works alone, but the check fails once it is combined with ${project.target}.`, { checkResult: { ...result, where: 'merged' } });
       }
       store.update(task.id, { mergeCommit: commit });
