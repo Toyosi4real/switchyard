@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { FORCE, canDo, isActive, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
+import { FORCE, canBoard, canDo, isActive, isConflicted, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
 import { api, useLoaded } from './api.ts';
 import { Changes, type Comment } from './Changes.tsx';
 import { VERB, iconOf } from './Overview.tsx';
 import { Delta, Icon, STATUS, Signal, clock, lookOf, money, plural } from './parts.tsx';
 
 type Tab = 'changes' | 'activity' | 'check';
-interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; clashes: Clash[]; sandboxed: boolean; onBack(): void; onSelect(id: string): void }
+interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; clashes: Clash[]; sandboxed: boolean; /** Whether this is approved for the next train. Null while one is running. */ boarded: boolean | null; onBoard(on: boolean): void; onBack(): void; onSelect(id: string): void }
 
-export function TaskView({ task, project, tasks, live, clashes, sandboxed, onBack, onSelect }: Props) {
+export function TaskView({ task, project, tasks, live, clashes, sandboxed, boarded, onBoard, onBack, onSelect }: Props) {
   const [chosen, setChosen] = useState<Tab | null>(null);
   const tab = chosen ?? (task.head && !isActive(task.status) && task.status !== 'queued' ? 'changes' : 'activity');
   const [comments, setComments] = useState<Comment[]>([]);
@@ -32,7 +32,7 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, onBac
     } catch (e) { setError((e as Error).message); }
     setBusy(null);
   };
-  const tabs = (['changes', 'activity', 'check'] as const).filter((t) => t !== 'check' || task.check);
+  const tabs = (['changes', 'activity', 'check'] as const).filter((t) => t !== 'check' || task.check || task.checkResult);
   // The arrow keys move between tabs, so that Tab itself goes straight on to the panel.
   const arrows = (e: KeyboardEvent): void => {
     const at = tabs.indexOf(tab);
@@ -43,7 +43,9 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, onBac
     document.getElementById(`tab-${next}`)?.focus();
   };
   const feedback = [message.trim(), ...comments.map((c) => `${c.file}:${c.line} (${c.quote.trim().slice(0, 120)})\n${c.text}`)].filter(Boolean).join('\n\n');
-  const conflicted = /^This conflicts with/.test(task.note);
+  const conflicted = isConflicted(task);
+  // It passed alone and failed once combined, so its agent needs the other work before it can fix anything.
+  const outgrown = checkFailed && task.checkResult?.where === 'merged';
 
   return (
     <main className="detail">
@@ -67,6 +69,8 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, onBac
         )}
         <div className="row actions">
           {canDo('approve', task.status) && !conflicted && !checkFailed && <button className="primary" disabled={busy !== null} onClick={() => act('approve')}><Icon name="merge" />{busy === 'approve' ? 'Merging...' : `Merge into ${project.target}`}</button>}
+          {canBoard(task) && !conflicted && boarded !== null && <button aria-pressed={boarded} disabled={busy !== null} onClick={() => onBoard(!boarded)}>{boarded && <Icon name="done" />}{boarded ? 'Approved for the train' : 'Approve for the train'}</button>}
+          {canDo('resolve', task.status) && outgrown && <button className="primary" disabled={busy !== null} onClick={() => act('resolve')}>Bring in {project.target} and ask the agent to fix it</button>}
           {canDo('approve', task.status) && !conflicted && checkFailed && (confirming === 'merge'
             ? <span className="confirm">The check failed. Merge it into {project.target} regardless? <button className="danger" onClick={() => act('approve', FORCE)}>Merge anyway</button><button onClick={() => setConfirming(null)}>Go back</button></span>
             : <button disabled={busy !== null} onClick={() => setConfirming('merge')}>Merge anyway...</button>)}
@@ -149,8 +153,8 @@ function CheckOutput({ task, sandboxed }: { task: Task; sandboxed: boolean }) {
   const result = task.checkResult;
   return (
     <div className="check">
-      <p className={result ? (result.ok ? 'verdict good' : 'verdict bad') : 'verdict'}><strong>{result ? (result.ok ? 'Passed' : 'Failed') : 'Check'}</strong> <code>{task.check}</code> {result ? `${result.ok ? 'passed' : 'failed'} in ${(result.ms / 1000).toFixed(1)}s${result.where === 'merged' ? ', run on the merged result' : ''}` : task.status === 'checking' ? 'is running' : 'has not run yet'}</p>
-      {result && <figure className="terminal"><figcaption>{task.check}</figcaption><pre>{result.output || 'No output'}</pre></figure>}
+      <p className={result ? (result.ok ? 'verdict good' : 'verdict bad') : 'verdict'}><strong>{result ? (result.ok ? 'Passed' : 'Failed') : 'Check'}</strong> <code>{task.check || 'The check'}</code> {result ? `${result.ok ? 'passed' : 'failed'} in ${(result.ms / 1000).toFixed(1)}s${result.where === 'merged' ? ', run on the merged result' : ''}` : task.status === 'checking' ? 'is running' : 'has not run yet'}</p>
+      {result && <figure className="terminal"><figcaption>{task.check || 'check'}</figcaption><pre>{result.output || 'No output'}</pre></figure>}
       <p className="quiet">{sandboxed ? 'Checks run without network access and cannot read the rest of your home folder.' : 'Checks are not isolated on this system. They run with your own permissions.'}</p>
     </div>
   );

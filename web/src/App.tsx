@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { Project, Task } from '../../shared/types.ts';
+import { canBoard, type Project, type Task } from '../../shared/types.ts';
 import { api, useAppState, useLoaded, type AppState } from './api.ts';
 import { NewTaskDialog, ProjectDialog } from './Dialogs.tsx';
 import { Overview } from './Overview.tsx';
@@ -7,6 +7,7 @@ import { Palette } from './Palette.tsx';
 import { Icon, Mark, Signal, money } from './parts.tsx';
 import { TaskView } from './TaskView.tsx';
 
+const DISMISSED = 'switchyard.train.dismissed';
 const GROUPS: { title: string; has: Task['status'][] }[] = [
   { title: 'Needs you', has: ['review', 'failed', 'interrupted'] },
   { title: 'Working', has: ['running', 'checking', 'merging'] },
@@ -76,6 +77,17 @@ function Workspace({ state }: { state: AppState }) {
   const reviewKey = tasks.filter((t) => t.status === 'review').map((t) => t.head).join();
   const { data: clashes } = useLoaded(`${project.id}:${reviewKey}`, () => api.clashes(project.id));
 
+  // Approvals for the next train. One that can no longer travel drops out by itself.
+  const [approved, setApproved] = useState<string[]>([]);
+  const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED) ?? '');
+  const train = state.trains.findLast((t) => t.projectId === project.id) ?? null;
+  const running = train?.status === 'running';
+  const ready = tasks.filter(canBoard);
+  const boarded = running ? [] : approved.filter((id) => ready.some((t) => t.id === id));
+  const dismiss = () => { if (train) { localStorage.setItem(DISMISSED, train.id); setDismissed(train.id); } };
+  const showTrain = () => { setTaskId(null); setTimeout(() => document.getElementById('train')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); };
+  const startTrain = () => { showTrain(); api.startTrain(project.id, boarded).then(() => { setApproved([]); setError(''); }, (e: Error) => setError(e.message)); };
+
   const waiting = tasks.filter((t) => GROUPS[0]!.has.includes(t.status)).length;
   useEffect(() => { document.title = waiting ? `(${waiting}) Switchyard` : 'Switchyard'; }, [waiting]);
 
@@ -135,14 +147,18 @@ function Workspace({ state }: { state: AppState }) {
       </aside>
 
       {selected
-        ? <TaskView key={selected.id} task={selected} project={project} tasks={tasks} live={state.live} clashes={(clashes ?? []).filter((c) => c.a === selected.id || c.b === selected.id)} sandboxed={state.sandboxed} onBack={() => setTaskId(null)} onSelect={setTaskId} />
-        : <Overview project={project} tasks={tasks} live={state.live} clashes={clashes ?? []} onSelect={setTaskId} onNew={() => setDialog('task')} />}
+        ? <TaskView key={selected.id} task={selected} project={project} tasks={tasks} live={state.live} clashes={(clashes ?? []).filter((c) => c.a === selected.id || c.b === selected.id)} sandboxed={state.sandboxed} boarded={running ? null : boarded.includes(selected.id)} onBoard={(on) => setApproved(on ? [...boarded, selected.id] : boarded.filter((id) => id !== selected.id))} onBack={() => setTaskId(null)} onSelect={setTaskId} />
+        : <Overview project={project} tasks={tasks} live={state.live} clashes={clashes ?? []} train={train && train.id !== dismissed ? train : null} boarded={boarded} onBoard={setApproved} onDismiss={dismiss} onSelect={setTaskId} onNew={() => setDialog('task')} />}
 
       {dialog === 'task' && <NewTaskDialog project={project} claude={state.claudeVersion !== null} previous={tasks.filter((t) => t.agent === 'claude').at(-1)} onClose={() => setDialog(null)} onAdded={(t) => { setDialog(null); setTaskId(t.id); }} />}
       {dialog === 'project' && <ProjectDialog onClose={() => setDialog(null)} onAdded={choose} />}
       {dialog === 'search' && <Palette tasks={tasks} onSelect={setTaskId} onClose={() => setDialog(null)} commands={[
         { name: 'New task', icon: 'plus', run: () => setDialog('task') },
         { name: 'Overview', icon: 'merge', run: () => setTaskId(null) },
+        ...(boarded.length > 0 ? [{ name: `Start the merge train with ${boarded.length} approved`, icon: 'train' as const, run: startTrain }] : []),
+        ...(!running && ready.length > boarded.length ? [{ name: `Approve all ${ready.length} ready changes for the merge train`, icon: 'done' as const, run: () => { setApproved(ready.map((t) => t.id)); showTrain(); } }] : []),
+        ...(running ? [{ name: 'Stop the merge train', icon: 'stop' as const, run: () => { showTrain(); api.stopTrain(train.id).then(() => setError(''), (e: Error) => setError(e.message)); } }] : []),
+        ...(train || boarded.length > 0 ? [{ name: 'Show the merge train', icon: 'train' as const, run: showTrain }] : []),
         { name: 'Open a project', icon: 'folder', run: () => setDialog('project') },
         ...state.projects.filter((p) => p.id !== project.id).map((p) => ({ name: `Switch to ${p.name}`, icon: 'folder' as const, run: () => choose(p) })),
       ]} />}
@@ -155,7 +171,7 @@ function TaskLine({ task, latest, clashing }: { task: Task; latest?: { tool?: st
   if (task.status === 'running') text = latest?.tool ? `${latest.tool} ${latest.file ?? latest.text}` : 'Thinking';
   else if (task.status === 'checking') text = `Running ${task.check}`;
   else if (task.status === 'review') text = clashing ? `Ready, clashes with ${clashing} other${clashing > 1 ? 's' : ''}` : task.checkResult?.ok === false ? 'Ready, but the check failed' : 'Ready for review';
-  else if (task.status === 'merging') text = 'Merging';
+  else if (task.status === 'merging') text = task.note || 'Merging';
   else if (task.status === 'queued') text = 'Waiting for a free agent';
   else if (task.status === 'merged') text = task.costUsd > 0 ? `Merged, ${money(task.costUsd)}` : 'Merged';
   else text = task.note || { failed: 'Failed', interrupted: 'Interrupted', cancelled: 'Stopped', discarded: 'Discarded' }[task.status];

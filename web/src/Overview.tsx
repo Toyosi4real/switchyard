@@ -1,13 +1,16 @@
-import type { Clash, LoggedActivity, Project, Task } from '../../shared/types.ts';
+import { canBoard, type Clash, type LoggedActivity, type Project, type Task, type Train } from '../../shared/types.ts';
 import { api, useLoaded } from './api.ts';
 import { Delta, Icon, Signal, clock, money, plural, type IconName } from './parts.tsx';
+import { TrainPanel } from './Train.tsx';
 import { YardMap } from './YardMap.tsx';
 
 export const TOOL_ICON: Record<string, IconName> = { Read: 'read', Edit: 'edit', Write: 'edit', Glob: 'find', Grep: 'find' };
 export const VERB: Record<string, string> = { Read: 'Read', Edit: 'Edited', Write: 'Wrote', Glob: 'Looked for files', Grep: 'Searched for' };
 export const iconOf = (a: LoggedActivity): IconName => (a.kind === 'tool' ? TOOL_ICON[a.tool ?? ''] ?? 'system' : a.kind === 'result' ? 'done' : a.kind);
 
-export function Overview({ project, tasks, live, clashes, onSelect, onNew }: { project: Project; tasks: Task[]; live: LoggedActivity[]; clashes: Clash[]; onSelect(id: string): void; onNew(): void }) {
+interface Props { project: Project; tasks: Task[]; live: LoggedActivity[]; clashes: Clash[]; train: Train | null; boarded: string[]; onBoard(ids: string[]): void; onDismiss(): void; onSelect(id: string): void; onNew(): void }
+
+export function Overview({ project, tasks, live, clashes, train, boarded, onBoard, onDismiss, onSelect, onNew }: Props) {
   const ready = tasks.filter((t) => t.status === 'review');
   const stuck = tasks.filter((t) => t.status === 'failed' || t.status === 'interrupted');
   const busy = tasks.filter((t) => ['running', 'checking', 'merging'].includes(t.status));
@@ -36,6 +39,7 @@ export function Overview({ project, tasks, live, clashes, onSelect, onNew }: { p
       {tasks.length === 0
         ? <section className="first"><p>Describe a change and an agent starts on it in its own copy of {project.name}. Add a second one straight away: they work side by side.</p></section>
         : <YardMap tasks={tasks} target={project.target} clashes={clashes} onSelect={onSelect} />}
+      <TrainPanel project={project} tasks={tasks} clashes={clashes} train={train} boarded={boarded} onBoard={onBoard} onSelect={onSelect} onDismiss={onDismiss} />
       {tasks.length > 0 && (
         <>
           <dl className="figures">
@@ -50,12 +54,15 @@ export function Overview({ project, tasks, live, clashes, onSelect, onNew }: { p
               {ready.length + stuck.length === 0 && <p className="quiet">Nothing right now. Finished work shows up here for review.</p>}
               <ul className="queue">{[...ready, ...stuck].map((t) => {
                 const n = clashes.filter((c) => c.a === t.id || c.b === t.id).length;
+                const on = boarded.includes(t.id);
                 return (
                   <li key={t.id}><button onClick={() => onSelect(t.id)}>
                     <Signal task={t} /><span className="title">{t.title}</span>
                     <span className="meta">{t.stats && t.stats.files > 0 && <><span>{plural(t.stats.files, 'file')}</span><Delta stats={t.stats} /></>}{t.checkResult && <span className={t.checkResult.ok ? 'good' : 'bad'}>{t.checkResult.ok ? 'Check passed' : 'Check failed'}</span>}{n > 0 && <span className="warn"><Icon name="warn" />Clashes with {n}</span>}</span>
                     <span className="go">Review</span>
-                  </button></li>
+                  </button>{canBoard(t) && train?.status !== 'running' && (
+                    <button className="board" aria-pressed={on} onClick={() => onBoard(on ? boarded.filter((id) => id !== t.id) : [...boarded, t.id])}>{on && <Icon name="done" />}{on ? 'Approved' : 'Approve'}<span className="sr"> {t.title} for the merge train</span></button>
+                  )}</li>
                 );
               })}</ul>
             </section>
