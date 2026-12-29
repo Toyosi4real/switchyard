@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
-import { canMove, type Activity, type AppEvent, type LoggedActivity, type Project, type Settings, type Status, type Task } from '../shared/types.ts';
+import { canMove, type Activity, type AppEvent, type LoggedActivity, type Project, type Settings, type Status, type Task, type Train } from '../shared/types.ts';
 
 type Payload = AppEvent extends infer E ? (E extends AppEvent ? Omit<E, 'seq'> : never) : never;
 
@@ -56,6 +56,9 @@ export class Store {
 
   saveProject(project: Project): void { this.#append({ type: 'project', project }, { kind: 'project', id: project.id, body: project }); }
   saveSettings(settings: Settings): void { this.#append({ type: 'settings', settings }, { kind: 'settings', id: 'settings', body: settings }); }
+  trains = (): Train[] => this.#all('train');
+  train = (id: string): Train | null => this.#one('train', id);
+  saveTrain(train: Train): void { this.#append({ type: 'train', train }, { kind: 'train', id: train.id, body: train }); }
   addTask(task: Task): void { this.#append({ type: 'task', task }, { kind: 'task', id: task.id, body: task }); }
 
   /** The only way a task changes. Impossible status changes are a bug, so they throw. */

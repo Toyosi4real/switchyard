@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { canDo, isActive, FORCE, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task } from '../shared/types.ts';
+import { canBoard, canDo, isActive, isConflicted, trainOrder, FORCE, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
 import type { Agent } from './agents/agent.ts';
 import { GitError, Repo, type Worktree } from './git.ts';
 import { isOurProcess, killGroup, runCheck } from './process.ts';
 import { createSample, sampleTasks } from './sample.ts';
 import type { Store } from './store.ts';
+import { runTrain } from './train.ts';
 
 /** A mistake the person can fix. Its message is shown to them as it is. */
 export class UserError extends Error {}
@@ -27,6 +28,8 @@ export class Engine {
   /** One merge at a time per project, so each is checked against the result of the last. */
   readonly #mergeQueues = new Map<string, Promise<unknown>>();
   readonly #clashCache = new Map<string, string[]>();
+  /** How the person stops each train that is running. */
+  readonly #trains = new Map<string, AbortController>();
   #stopping = false;
   /** Stops checks on merged results, which belong to no single run. */
   readonly #closing = new AbortController();
@@ -43,11 +46,38 @@ export class Engine {
       if (task.pid && isOurProcess(task.pid, task.sessionId)) killGroup(task.pid);
       this.#store.update(task.id, { status: 'interrupted', pid: null, note: 'Switchyard closed while this was running. Continue to pick up where it stopped.' });
     }
+    const trains = this.#store.trains().filter((t) => t.status === 'running');
+    const aboard = new Set(trains.flatMap((t) => t.cars.map((c) => c.taskId)));
     for (const task of this.#store.withStatus('merging')) {
       // The merge may have finished just before the crash, so ask Git rather than guess.
-      void this.#settleMerge(task).catch(() => this.#store.update(task.id, { status: 'review', note: 'The merge was interrupted. Approve again.' }));
+      if (!aboard.has(task.id)) void this.#settleMerge(task).catch(() => this.#store.update(task.id, { status: 'review', note: 'The merge was interrupted. Approve again.' }));
     }
+    for (const train of trains) void this.#settleTrain(train);
     this.pump();
+  }
+
+  /**
+   * A train that was running when Switchyard closed is not continued. Each car either reached the
+   * branch as part of a checked combination or it did not, and Git knows which.
+   */
+  async #settleTrain(train: Train): Promise<void> {
+    const cars = [];
+    for (const car of train.cars) {
+      const task = this.#store.task(car.taskId);
+      if (car.state !== 'waiting' || task?.status !== 'merging') { cars.push(car); continue; }
+      const landed = await this.#settleMerge(task).then(() => true, () => false);
+      if (!landed) this.#store.update(task.id, { status: 'review', mergeCommit: '', note: 'Switchyard closed while the merge train was running. This had not reached the branch. Start the train again.' });
+      cars.push({ ...car, state: landed ? 'merged' as const : 'left' as const, reason: landed ? '' : 'Switchyard closed first' });
+    }
+    const project = this.#store.project(train.projectId);
+    const scratch = path.join(this.#dataDir, 'worktrees', `train-${train.id}`);
+    if (project) await Repo.open(project.path).then((repo) => repo.removeWorktree(scratch), () => {});
+    await fs.rm(scratch, { recursive: true, force: true });
+    const left = cars.filter((c) => c.state === 'left').length;
+    this.#store.saveTrain({
+      ...train, cars, checking: [], doing: '', status: left ? 'aborted' : 'arrived', finishedAt: Date.now(),
+      note: left ? 'Switchyard closed while this train was running. Only checked combinations had reached the branch, and the rest are back in review.' : '',
+    });
   }
 
   async #settleMerge(task: Task): Promise<void> {
@@ -245,11 +275,13 @@ export class Engine {
     const { project, repo } = await this.#open(task);
     const tree: Worktree = await repo.worktree(task.worktree);
     const files = await tree.startMerge(await repo.resolve(`refs/heads/${project.target}`));
+    // An agent cannot run the check itself, so it is shown how the combination failed.
+    const broken = task.checkResult?.ok === false && task.checkResult.where === 'merged' ? `\n\nThe check failed once your change was combined with that work. Its output ended:\n${task.checkResult.output.slice(-1500)}` : '';
     this.#store.update(task.id, {
       status: 'queued', note: '', resolving: files,
       followUp: files.length > 0
         ? `Other work was merged into ${project.target} and it conflicts with yours. These files now contain conflict markers: ${files.join(', ')}. Combine both sides so that both changes keep working, and remove every marker.`
-        : `Other work was merged into ${project.target} and has been added to your copy without conflicts. Check that your change still fits, and fix it if it does not.`,
+        : `Other work was merged into ${project.target} and has been added to your copy without conflicts. Check that your change still fits, and fix it if it does not.${broken}`,
     });
     this.pump();
   }
@@ -295,6 +327,69 @@ export class Engine {
     } finally {
       await fs.access(trial).then(async () => (await this.#open(task)).repo.removeWorktree(trial), () => {});
     }
+  }
+
+  /**
+   * Merge several approved tasks in one go. They are checked together before the branch moves,
+   * and a task that breaks the combination is left in review while the others carry on.
+   */
+  async startTrain(projectId: string, taskIds: string[]): Promise<Train> {
+    const project = this.#store.project(projectId);
+    if (!project) throw new UserError('Unknown project');
+    const ids = [...new Set(taskIds)];
+    if (ids.length === 0) throw new UserError('Approve at least one task for the train');
+    const validate = (): Task[] => {
+      if (this.#store.trains().some((t) => t.projectId === projectId && t.status === 'running')) throw new UserError('A merge train is already running in this project');
+      // In the order they were made, whatever order they were named in.
+      const all = this.#store.tasks().filter((t) => t.projectId === projectId && ids.includes(t.id));
+      if (all.length < ids.length) throw new UserError('Unknown task');
+      for (const task of all) {
+        if (task.status !== 'review') throw new UserError(`"${task.title}" is ${task.status}, so it cannot join the train`);
+        if (isConflicted(task)) throw new UserError(`"${task.title}" conflicts with ${project.target}. Ask its agent to resolve that first.`);
+        if (!canBoard(task)) throw new UserError(`The check failed on "${task.title}". Ask the agent to fix it, or merge it on its own.`);
+      }
+      return all;
+    };
+    validate();
+    const repo = await Repo.open(project.path);
+    // Better to refuse now than after every combination has been checked.
+    await repo.assertClean(project.target, 'start the train again');
+    const clashes = await this.clashes(projectId);
+    // Everything may have changed while Git was being asked, and nothing below waits.
+    const tasks = validate();
+    const order = trainOrder(tasks, clashes);
+    const train: Train = {
+      id: randomUUID(), projectId, target: project.target, status: 'running',
+      cars: order.map((id) => ({ taskId: id, title: tasks.find((t) => t.id === id)!.title, state: 'waiting', reason: '' })),
+      checks: [...new Set(tasks.map((t) => t.check).filter(Boolean))], checking: [], doing: 'Waiting for its turn', log: [], note: '', startedAt: Date.now(), finishedAt: null,
+    };
+    this.#store.saveTrain(train);
+    for (const task of tasks) {
+      this.#store.update(task.id, { status: 'merging', note: 'On the merge train' });
+      this.#store.log({ taskId: task.id, kind: 'system', text: `Joined a merge train of ${tasks.length}` });
+    }
+    const stop = new AbortController();
+    this.#trains.set(train.id, stop);
+    const previous = this.#mergeQueues.get(projectId) ?? Promise.resolve();
+    const run = previous.catch(() => {}).then(() => runTrain({
+      store: this.#store, repo, project, clashes, scratch: path.join(this.#dataDir, 'worktrees', `train-${train.id}`),
+      check: (command, cwd, signal) => this.#check(command, cwd, project, signal), stop: stop.signal, closing: this.#closing.signal,
+    }, train.id)).finally(() => this.#trains.delete(train.id));
+    this.#mergeQueues.set(projectId, run);
+    void run.catch((error: unknown) => console.error(error));
+    return train;
+  }
+
+  /** What has merged stays merged. Everything not yet decided goes back to review. */
+  stopTrain(id: string): void {
+    const stop = this.#trains.get(id);
+    if (!stop) throw new UserError('That train is no longer running');
+    stop.abort();
+  }
+
+  /** Settles once no merge or train is under way in the project. */
+  async idle(projectId: string): Promise<void> {
+    await this.#mergeQueues.get(projectId)?.catch(() => {});
   }
 
   async diff(id: string): Promise<FileDiff[]> {

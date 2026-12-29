@@ -66,6 +66,7 @@ export type AppEvent = { seq: number } & (
   | { type: 'activity'; activity: Activity }
   | { type: 'project'; project: Project }
   | { type: 'settings'; settings: Settings }
+  | { type: 'train'; train: Train }
 );
 
 export interface Settings { maxParallel: number }
@@ -75,6 +76,7 @@ export interface Snapshot {
   projects: Project[];
   tasks: Task[];
   settings: Settings;
+  trains: Train[];
   claudeVersion: string | null;
   sandboxed: boolean;
 }
@@ -86,6 +88,49 @@ export interface FileDiff { path: string; change: 'added' | 'deleted' | 'modifie
 
 /** Two unmerged tasks that cannot both be merged as they are. */
 export interface Clash { a: string; b: string; files: string[] }
+
+/** waiting: not decided yet. merged: on the target branch. held: left in review, with the reason. left: never checked, because the train ended first. */
+export type CarState = 'waiting' | 'merged' | 'held' | 'left';
+export interface TrainCar { taskId: string; title: string; state: CarState; reason: string }
+export interface TrainStep { at: number; text: string; ok: boolean | null }
+
+/** Several approved tasks merged in one go. The branch only moves to a combination whose check passed. */
+export interface Train {
+  id: string;
+  projectId: string;
+  target: string;
+  /** arrived: every car was decided. stopped: the person ended it. aborted: it could not go on. */
+  status: 'running' | 'arrived' | 'stopped' | 'aborted';
+  /** In the order they are merged. */
+  cars: TrainCar[];
+  /** The commands run on every combination. */
+  checks: string[];
+  /** The tasks whose combination is being checked right now. */
+  checking: string[];
+  /** One line on what is happening now. */
+  doing: string;
+  log: TrainStep[];
+  note: string;
+  startedAt: number;
+  finishedAt: number | null;
+}
+
+/**
+ * The order a train takes. Changes that clash with nothing go first, then the rest with the
+ * fewest clashes first, oldest first within each. Of two that clash, the later one is held back.
+ */
+export function trainOrder(tasks: readonly Pick<Task, 'id' | 'createdAt'>[], clashes: readonly Clash[]): string[] {
+  const ids = new Set(tasks.map((t) => t.id));
+  const count = (id: string): number => clashes.filter((c) => ids.has(c.a) && ids.has(c.b) && (c.a === id || c.b === id)).length;
+  return tasks.map((t, i) => ({ t, i, n: count(t.id) })).sort((x, y) => x.n - y.n || x.t.createdAt - y.t.createdAt || x.i - y.i).map((x) => x.t.id);
+}
+
+/** A merge found that this task conflicts with the target branch, and its agent has not resolved that yet. */
+export const isConflicted = (task: Pick<Task, 'status' | 'note'>): boolean => task.status === 'review' && task.note.startsWith('This conflicts with');
+
+/** A task can join a train when it is waiting for review, its own check did not fail and it is not known to conflict. */
+export const canBoard = (task: Pick<Task, 'status' | 'checkResult' | 'head' | 'note'>): boolean =>
+  task.status === 'review' && task.head !== '' && task.checkResult?.ok !== false && !isConflicted(task);
 
 export interface NewTask { projectId: string; title: string; prompt: string; agent: AgentKind; model: string; check: string; budgetUsd: number }
 

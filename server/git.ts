@@ -115,23 +115,34 @@ export class Repo {
     await git(['worktree', 'add', '--quiet', '--detach', dir, commit], this.path);
   }
 
+  /** The folder, if any, in which the user has this branch checked out. */
+  async #holder(branch: string): Promise<string | null> {
+    const holders = (await git(['worktree', 'list', '--porcelain', '-z'], this.path)).split('\0\0')
+      .filter((block) => block.split('\0').includes(`branch refs/heads/${branch}`))
+      .map((block) => block.split('\0')[0]!.replace(/^worktree /, ''));
+    return holders[0] ?? null;
+  }
+
+  /** Refuses when moving the branch would have to change files the user has edited. */
+  async assertClean(branch: string, again = 'approve again'): Promise<string | null> {
+    const holder = await this.#holder(branch);
+    if (holder && (await git(['status', '--porcelain', '--untracked-files=no'], holder)).trim()) {
+      throw new GitError(`You have uncommitted changes in ${holder}. Commit or stash them, then ${again}.`);
+    }
+    return holder;
+  }
+
   /**
    * Move the target branch forward, but only if it is still where we think it is.
    * If the user has it checked out, their files must follow, so we refuse when they have changes.
    */
-  async advance(branch: string, from: string, to: string): Promise<void> {
-    const holders = (await git(['worktree', 'list', '--porcelain', '-z'], this.path)).split('\0\0')
-      .filter((block) => block.split('\0').includes(`branch refs/heads/${branch}`))
-      .map((block) => block.split('\0')[0]!.replace(/^worktree /, ''));
-    if (holders.length === 0) {
-      await git(['update-ref', `refs/heads/${branch}`, to, from], this.path);
+  async advance(branch: string, from: string, to: string, again = 'approve again'): Promise<void> {
+    const holder = await this.assertClean(branch, again);
+    if (!holder) {
+      await git(['update-ref', `refs/heads/${branch}`, to, from], this.path).catch(() => { throw new GitError(`${branch} moved while this was being merged. ${again[0]!.toUpperCase()}${again.slice(1)}.`); });
       return;
     }
-    const holder = holders[0]!;
-    if ((await git(['status', '--porcelain', '--untracked-files=no'], holder)).trim()) {
-      throw new GitError(`You have uncommitted changes in ${holder}. Commit or stash them, then approve again.`);
-    }
-    if (await this.resolve(branch) !== from) throw new GitError(`${branch} moved while this was being merged. Approve again.`);
+    if (await this.resolve(branch) !== from) throw new GitError(`${branch} moved while this was being merged. ${again[0]!.toUpperCase()}${again.slice(1)}.`);
     await git(['merge', '--ff-only', '--quiet', to], holder);
   }
 

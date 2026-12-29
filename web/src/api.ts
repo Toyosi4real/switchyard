@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useState } from 'react';
-import type { Action, AppEvent, Clash, FileDiff, LoggedActivity, NewTask, Project, Snapshot, Task } from '../../shared/types.ts';
+import type { Action, AppEvent, Clash, FileDiff, LoggedActivity, NewTask, Project, Snapshot, Task, Train } from '../../shared/types.ts';
 
 async function request<T>(url: string, body?: unknown): Promise<T> {
   const response = await fetch(url, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -18,6 +18,8 @@ export const api = {
   act: (id: string, action: Action, message = '') => request(`/api/tasks/${id}/${action}`, { message }),
   activity: (id: string) => request<LoggedActivity[]>(`/api/tasks/${id}/activity`),
   diff: (id: string) => request<FileDiff[]>(`/api/tasks/${id}/diff`),
+  startTrain: (projectId: string, taskIds: string[]) => request<Train>('/api/trains', { projectId, taskIds }),
+  stopTrain: (id: string) => request(`/api/trains/${id}/stop`, {}),
   clashes: (projectId: string) => request<Clash[]>(`/api/projects/${projectId}/clashes`),
 };
 
@@ -35,6 +37,7 @@ function reduce(state: AppState | null, message: { snapshot: Snapshot } | { even
     case 'task': return { ...next, tasks: upsert(state.tasks, event.task) };
     case 'project': return { ...next, projects: upsert(state.projects, event.project) };
     case 'settings': return { ...next, settings: event.settings };
+    case 'train': return { ...next, trains: upsert(state.trains, event.train) };
     case 'activity': return { ...next, live: [...state.live.slice(-2000), { ...event.activity, seq: event.seq }] };
   }
 }
