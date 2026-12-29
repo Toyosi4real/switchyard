@@ -33,7 +33,10 @@ test('adds up single items', () => {
 `,
 };
 
-/** Each script is keyed by the task's model name. Two of them clash on purpose. */
+/**
+ * Each script is keyed by the task's model name. Two of them clash on purpose, and the receipt
+ * passes alone but fails once the two-decimal prices are merged, which only a combined check shows.
+ */
 export const SAMPLE_EDITS: Record<string, Script> = {
   quantities: {
     plan: 'The subtotal ignores how many of each item was ordered. I will multiply by quantity and add a test.',
@@ -67,6 +70,15 @@ export const SAMPLE_EDITS: Record<string, Script> = {
     ],
     summary: 'money() always shows two decimals.',
   },
+  receipt: {
+    plan: 'I will add a function that prints one line of a receipt, using the existing money() for the amount.',
+    edits: [
+      { file: 'src/receipt.js', replace: "import { money } from './format.js';\n\nexport function receiptLine(item) {\n  return `${item.quantity} x ${item.name}  ${money(item.price * item.quantity)}`;\n}\n" },
+      { file: 'test/receipt.test.js', replace: "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { receiptLine } from '../src/receipt.js';\n\ntest('prints one line of a receipt', () => {\n  assert.equal(receiptLine({ name: 'Tea', price: 175, quantity: 2 }), '2 x Tea  $3.5');\n});\n" },
+    ],
+    summary: 'receiptLine() prints the quantity, the name and the amount. The test expects amounts as money() prints them today.',
+    revision: [{ file: 'test/receipt.test.js', find: "'2 x Tea  $3.5'", replace: "'2 x Tea  $3.50'" }],
+  },
 };
 
 /** What `total` looks like once the discount and shipping tasks are combined. */
@@ -82,6 +94,7 @@ const SAMPLE_TASKS: Pick<NewTask, 'title' | 'prompt' | 'model'>[] = [
   { title: 'Add percentage discounts', prompt: 'Let callers pass a percentage discount to the order total.', model: 'discounts' },
   { title: 'Add a shipping fee', prompt: 'Add a shipping fee to the total, free from $50.', model: 'shipping' },
   { title: 'Show prices with two decimals', prompt: '350 cents is shown as $3.5. It should be $3.50.', model: 'formatting' },
+  { title: 'Print receipt lines', prompt: 'Add a function that prints one line of a receipt: quantity, name and amount. Add a test.', model: 'receipt' },
 ];
 
 export async function createSample(dir: string): Promise<void> {

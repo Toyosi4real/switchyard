@@ -352,14 +352,17 @@ test('the sample project runs from start to finish', async (t) => {
   t.after(() => engine.shutdown());
   const project = await engine.addSample();
   const tasks = store.tasks().filter((x) => x.projectId === project.id);
-  const [quantities, discounts, shipping, formatting] = tasks;
+  const [quantities, discounts, shipping, formatting, receipt] = tasks;
   for (const x of tasks) assert.equal((await until(x.id, 'review')).checkResult!.ok, true);
   assert.equal((await engine.clashes(project.id)).length, 1);
-  for (const x of [shipping, quantities, discounts, formatting]) await engine.act(x!.id, 'approve');
+  for (const x of [shipping, quantities, discounts, formatting, receipt]) await engine.act(x!.id, 'approve');
   assert.match(store.task(discounts!.id)!.note, /conflicts with main/);
-  await engine.act(discounts!.id, 'resolve');
-  assert.equal((await until(discounts!.id, 'review')).checkResult!.ok, true);
-  await engine.act(discounts!.id, 'approve');
+  assert.match(store.task(receipt!.id)!.note, /works alone/);
+  for (const x of [discounts, receipt]) {
+    await engine.act(x!.id, 'resolve');
+    assert.equal((await until(x!.id, 'review')).checkResult!.ok, true);
+    await engine.act(x!.id, 'approve');
+  }
   for (const x of tasks) assert.equal(store.task(x.id)!.status, 'merged');
   execFileSync(process.execPath, ['--test'], { cwd: project.path, env: { PATH: process.env.PATH } });
 });
