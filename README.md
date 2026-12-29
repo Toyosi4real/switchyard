@@ -10,6 +10,7 @@ Each task gets its own agent, branch and working copy. When an agent finishes, S
 - **Live progress.** See each file an agent reads and edits as it happens.
 - **Clashes are predicted.** Finished tasks that cannot both be merged are marked before you merge either one.
 - **The merged result is checked, not just the branch.** Two changes can each pass alone and fail together, so Switchyard tests the combination before your branch moves.
+- **A merge train for everything you approve.** Approve several finished tasks and send them off with one button. They are checked together, the one that breaks the combination is found and left behind with the failing output, and the rest carry on.
 - **Your files are safe.** Agents never work in your folder. A merge is refused if you have uncommitted changes, and one whose check failed needs a second confirmation.
 - **Restarts are survivable.** Tasks and history are stored on disk. After a crash, leftover agents are stopped and their tasks can continue the same conversation.
 
@@ -22,11 +23,11 @@ npm install
 npm start
 ```
 
-Open <http://localhost:4317> and choose **Try the sample project**. It uses a scripted demo agent, so it costs nothing and needs no account. Two of its four tasks clash on purpose.
+Open <http://localhost:4317> and choose **Try the sample project**. It uses a scripted demo agent, so it costs nothing and needs no account. Two of its five tasks clash on purpose, and a third passes its own check but fails once another task is merged. Approve all five and start the merge train to see both caught.
 
 Real agents use your Claude Code plan or API credit. Every task has a spending limit per run.
 
-Press <kbd>⌘K</kbd> (<kbd>Ctrl</kbd> <kbd>K</kbd> elsewhere) to search tasks, start a new one or switch project from the keyboard.
+Press <kbd>⌘K</kbd> (<kbd>Ctrl</kbd> <kbd>K</kbd> elsewhere) to search tasks, start a new one, approve and start a merge train, stop it, or switch project from the keyboard.
 
 ## How it works
 
@@ -43,6 +44,20 @@ queued -> running -> checking -> review -> merging -> merged
 4. **Merge.** Git builds the merged commit without touching any files. The check runs on that commit in a temporary copy. Only then does your branch move, and only if it has not moved meanwhile. Merges in one project happen one at a time.
 5. **Conflict.** Your branch is merged into the task's copy, and the agent is asked to combine both sides. Leftover conflict markers are caught.
 
+### The merge train
+
+Reviewing five finished tasks and merging them one at a time means five rounds of waiting. With a train you approve the ones you are happy with, on the overview or on each task, and send them all to your branch with one button.
+
+1. **Order.** Tasks that clash with nothing go first, oldest first. Of two that are predicted to clash, the later one waits behind the other.
+2. **Stack.** Each task is merged on top of the one before it inside Git's object store, with a merge commit of its own. A task that conflicts with the stack is set aside for now.
+3. **Check once.** The check runs on the whole stack in a scratch copy. If it passes, your branch moves to it in one step.
+4. **Find the breaker.** If it fails, the stack is halved until two neighbours are found: a combination that passes, and the same combination plus one task that fails. That task broke it. Finding one breaker among eight tasks takes three more checks, not eight.
+5. **Carry on.** Your branch moves to the passing combination. The breaker goes back to review with the failing output and the names of the tasks it failed with, and everything behind it, including what conflicted with it, goes round again.
+
+A task held back because of a conflict or a failed combination has one button that gives its agent the merged work and asks it to fix the change. It can board the next train afterwards.
+
+Your branch only ever moves to a combination whose check passed. A train will not start while you have uncommitted changes in your folder. If you make some, or commit to the branch, while it runs, it stops there instead of moving your branch. **Stop the train** keeps what has merged and returns the rest to review. If Switchyard closes or crashes mid-train, the next start asks Git which tasks reached the branch, returns the others to review and says so. The train is not resumed behind your back.
+
 State and events are written to SQLite in one transaction. The browser loads a snapshot, then follows the event stream from exactly that point, so a dropped connection loses nothing.
 
 ## Security
@@ -53,7 +68,7 @@ An agent's output is treated as untrusted.
 - The server listens only on your own machine. It rejects other hostnames, other origins and non-JSON requests, so a website you visit cannot control it.
 - After a restart, a process is stopped only if its command line still contains the task's session ID, since process numbers are reused.
 
-`test/engine.test.ts` and `test/units.test.ts` cover each of these.
+`test/engine.test.ts` and `test/units.test.ts` cover each of these, and `test/train.test.ts` covers the merge train.
 
 ## Limits
 
@@ -74,6 +89,7 @@ node --test test/units.test.ts   # one test file
 | File | Job |
 |---|---|
 | `server/engine.ts` | queue, reviews, merging and recovery |
+| `server/train.ts` | the merge train: stacking, checking and finding the breaker |
 | `server/git.ts` | every Git command |
 | `server/store.ts` | SQLite state and event log |
 | `server/process.ts` | sandboxed checks |
