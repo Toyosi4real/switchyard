@@ -5,7 +5,7 @@ import { NewTaskDialog, ProjectDialog, ProjectSettingsDialog, RemoveProjectDialo
 import { notify, setNotices, useNews, wantsNotices } from './news.ts';
 import { Overview } from './Overview.tsx';
 import { Palette } from './Palette.tsx';
-import { Icon, Mark, Signal, money } from './parts.tsx';
+import { Icon, Mark, Signal, money, plural } from './parts.tsx';
 import { TaskView } from './TaskView.tsx';
 
 const DISMISSED = 'switchyard.train.dismissed';
@@ -109,7 +109,9 @@ function Workspace({ state }: { state: AppState }) {
   const showTrain = () => { setTaskId(null); setTimeout(() => document.getElementById('train')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); };
   const startTrain = () => { showTrain(); api.startTrain(project.id, boarded).then(() => { setApproved([]); setError(''); }, (e: Error) => setError(e.message)); };
 
-  const waiting = tasks.filter((t) => GROUPS[0]!.has.includes(t.status)).length;
+  const needsYou = (id: string): number => state.tasks.filter((t) => t.projectId === id && GROUPS[0]!.has.includes(t.status)).length;
+  const elsewhere = state.projects.filter((p) => p.id !== project.id && needsYou(p.id) > 0);
+  const waiting = state.projects.reduce((n, p) => n + needsYou(p.id), 0);
   useEffect(() => { document.title = waiting ? `(${waiting}) Switchyard` : 'Switchyard'; }, [waiting]);
 
   const choose = (p: Project) => { route.go(p.id, null); setDialog(null); };
@@ -140,6 +142,12 @@ function Workspace({ state }: { state: AppState }) {
 
         <nav className="list" aria-label="Tasks">
           <button className="task home" aria-current={selected ? undefined : 'true'} onClick={() => setTaskId(null)}><Icon name="merge" /><span className="task-title">Overview</span></button>
+          {elsewhere.length > 0 && (
+            <section>
+              <h2>Other projects</h2>
+              <ul>{elsewhere.map((p) => <li key={p.id}><button className="task" onClick={() => choose(p)}><Icon name="folder" /><span className="task-title">{p.name}</span><span className="task-line">{plural(needsYou(p.id), 'task')} in {p.target} {needsYou(p.id) === 1 ? 'needs' : 'need'} you</span></button></li>)}</ul>
+            </section>
+          )}
           {tasks.length === 0 && <p className="empty">No tasks yet. Add one and an agent starts on it right away.</p>}
           {GROUPS.map(({ title, has }) => {
             const group = tasks.filter((t) => has.includes(t.status));

@@ -229,3 +229,19 @@ test('coming back to the page after committing elsewhere shows what no longer fi
   await page.see('Conflicts with main');
   assert.deepEqual(page.errors, []);
 });
+
+test('work that waits in another project is not out of sight', options, async (t) => {
+  const s = await setup(t);
+  git(s.repo, 'branch', 'release');
+  const other = await s.engine.addProject(s.repo, 'release');
+  const page = await openPage(t, s, `#/${s.project.id.slice(0, 8)}`);
+  assert.equal(await page.run('document.title'), 'Switchyard');
+  const task = s.add(write('a.txt', 'x\n'), { projectId: other.id, title: 'Ship it' });
+  await page.see('1 task in release needs you');
+  await page.until(`document.title === '(1) Switchyard'`);
+  await page.click('repo');
+  await page.see('Ship it');
+  assert.equal(await page.run(`document.body.innerText.includes('Other projects')`), false);
+  assert.equal(task.projectId, other.id);
+  assert.deepEqual(page.errors, []);
+});
