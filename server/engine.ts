@@ -53,7 +53,15 @@ export class Engine {
       if (!aboard.has(task.id)) void this.#settleMerge(task).catch(() => this.#store.update(task.id, { status: 'review', note: 'The merge was interrupted. Approve again.' }));
     }
     for (const train of trains) void this.#settleTrain(train);
+    void this.#sweep();
     this.pump();
+  }
+
+  /** Each check gets a temporary home folder, and one cut short by a crash never removed its own. */
+  async #sweep(): Promise<void> {
+    for (const name of await fs.readdir(this.#dataDir).catch(() => [])) {
+      if (name.startsWith('check-')) await fs.rm(path.join(this.#dataDir, name), { recursive: true, force: true }).catch(() => {});
+    }
   }
 
   /**

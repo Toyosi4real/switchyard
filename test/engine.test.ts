@@ -286,6 +286,21 @@ test('after a crash, stops the orphaned agent and lets the task continue', { tim
   assert.equal(store.task(task.id)!.status, 'interrupted');
 });
 
+test('after a crash, clears away the temporary folders of checks that never finished', async (t) => {
+  const { store, dataDir, agent } = await setup(t);
+  const left = path.join(dataDir, 'check-Ab12Cd');
+  await fs.mkdir(path.join(left, '.npm'), { recursive: true });
+  await fs.writeFile(path.join(left, '.npm/cache'), 'x');
+  const restarted = new Engine({ store, dataDir, agents: { claude: agent, demo: agent } });
+  t.after(() => restarted.shutdown());
+  restarted.recover();
+  for (const end = Date.now() + 5000; await fs.access(left).then(() => true, () => false);) {
+    assert.ok(Date.now() < end, 'the folder is still there');
+    await sleep(10);
+  }
+  await fs.access(path.join(dataDir, 'worktrees'));
+});
+
 test('after a crash during a merge, asks Git whether it landed', async (t) => {
   const { repo, store, dataDir, agent, add, until } = await setup(t);
   const landed = add(write('a.txt', 'landed\n'));
