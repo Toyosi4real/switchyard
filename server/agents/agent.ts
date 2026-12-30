@@ -10,5 +10,5 @@ export interface AgentContext {
   started(pid: number): void;
 }
 /** `costUsd` is the cost of this run alone. */
-export interface AgentOutcome { ok: boolean; costUsd: number; error?: string }
+export interface AgentOutcome { ok: boolean; costUsd: number; error?: string; /** The conversation it was asked to continue no longer exists. */ lost?: boolean }
 export interface Agent { run(context: AgentContext): Promise<AgentOutcome> }

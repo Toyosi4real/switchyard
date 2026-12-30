@@ -43,6 +43,8 @@ export interface Task {
   pid: number | null;
   runs: number;
   costUsd: number;
+  /** The part of the cost that was paid in conversations before the current one. */
+  earlierCostUsd?: number;
   checkResult: CheckResult | null;
   stats: DiffStats | null;
   createdAt: number;

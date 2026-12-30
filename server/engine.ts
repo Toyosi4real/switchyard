@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { canBoard, canDo, conflictNote, isActive, isConflicted, trainOrder, FORCE, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
-import type { Agent } from './agents/agent.ts';
+import type { Agent, AgentOutcome } from './agents/agent.ts';
 import { GitError, Repo, type Worktree } from './git.ts';
 import { isOurProcess, killGroup, runCheck } from './process.ts';
 import { createSample, sampleTasks } from './sample.ts';
@@ -243,11 +243,18 @@ export class Engine {
         else task = store.update(id, { sessionId: randomUUID() }); // an earlier start may have used up the old one
         // A run counts once the agent has said or done something: only then is there a conversation to resume.
         const count = (): void => { if (store.task(id)!.runs === task.runs) store.update(id, { runs: task.runs + 1 }); };
-        const outcome = await this.#agents[task.agent].run({
+        const run = (prompt: string, resume: boolean): Promise<AgentOutcome> => this.#agents[task.agent].run({
           task, prompt, resume, signal,
           report: (activity) => { count(); store.log({ taskId: id, ...activity }); },
           started: (pid) => { store.update(id, { pid }); },
         });
+        let outcome = await run(prompt, resume);
+        if (outcome.lost && !signal.aborted) {
+          // Claude Code clears old conversations away. The work is still in the copy, so a new one can take over from there.
+          store.log({ taskId: id, kind: 'system', text: 'The earlier conversation no longer exists, so the agent starts a new one on the same files' });
+          task = store.update(id, { sessionId: randomUUID(), pid: null, earlierCostUsd: task.costUsd });
+          outcome = await run(`${task.prompt}\n\nWork on this has already begun and is in the files, but the conversation about it was lost. Look at what is there first.\n\n${prompt}`, false);
+        }
         task = store.update(id, { pid: null, costUsd: task.costUsd + outcome.costUsd });
         if (stopped()) return;
         if (!outcome.ok) {

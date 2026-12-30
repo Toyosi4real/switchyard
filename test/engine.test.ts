@@ -311,6 +311,22 @@ test('a message sent to an agent that never started does not replace the instruc
   assert.deepEqual(agent.prompts, [{ prompt: 'Add the login page\n\nKeep the old address working', resume: false }]);
 });
 
+test('a lost conversation is replaced by a new one that knows the task and what was asked', async (t) => {
+  const { engine, store, agent, add, until } = await setup(t);
+  const task = add(async (c) => {
+    if (c.resume) return { ok: false, costUsd: 0, error: 'No conversation found', lost: true };
+    await write('a.txt', c.prompt.includes('Use a digit') ? '2\n' : 'two\n')(c);
+  }, { prompt: 'Write a number' });
+  const first = await until(task.id, 'review');
+  await engine.act(task.id, 'revise', 'Use a digit');
+  const second = await until(task.id, 'review', 'failed');
+  assert.equal(second.status, 'review', second.note);
+  assert.notEqual(second.sessionId, first.sessionId);
+  assert.match(agent.prompts.at(-1)!.prompt, /^Write a number\n\nWork on this has already begun[^]*Use a digit$/);
+  assert.deepEqual([second.earlierCostUsd, second.costUsd], [0.01, 0.02]);
+  assert.match(store.activity(task.id).map((a) => a.text).join('\n'), /no longer exists, so the agent starts a new one/);
+});
+
 test('cancel, continue and discard', async (t) => {
   const { repo, engine, agent, add, started } = await setup(t);
   const task = add(hang);

@@ -12,7 +12,7 @@ Each task gets its own agent, branch and working copy. When an agent finishes, S
 - **The merged result is checked, not just the branch.** Two changes can each pass alone and fail together, so Switchyard tests the combination before your branch moves.
 - **A merge train for everything you approve.** Approve several finished tasks and send them off with one button. They are checked together, the one that breaks the combination is found and left behind with the failing output, and the rest carry on.
 - **Your files are safe.** Agents never work in your folder. A merge is refused if you have uncommitted changes, and one whose check failed needs a second confirmation.
-- **Restarts are survivable.** Tasks and history are stored on disk. After a crash, leftover agents are stopped and their tasks can continue the same conversation.
+- **Restarts are survivable.** Tasks and history are stored on disk. After a crash, leftover agents are stopped and their tasks can continue the same conversation, or start a new one on the same files if Claude Code has cleared the old one away.
 
 ## Start
 

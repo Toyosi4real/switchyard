@@ -58,6 +58,7 @@ test('Claude Code runner reports results, limits, crashes and a missing program'
   assert.equal((await run(`echo '{"type":"result","subtype":"success","total_cost_usd":0.75}'`, undefined, 0.5)).costUsd, 0.25, 'a resumed session reports its running total');
   assert.match((await run(`echo '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":1}'`)).error!, /spending limit/);
   assert.match((await run('echo broken >&2; exit 3')).error!, /broken/);
+  assert.equal((await run('echo "No conversation found with session ID: s" >&2; exit 1', undefined, 0.5)).lost, true);
   assert.match((await run(null)).error!, /not installed/);
   const started = Date.now();
   assert.equal((await run('sleep 30', AbortSignal.timeout(150))).ok, false);

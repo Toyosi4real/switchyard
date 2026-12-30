@@ -72,12 +72,12 @@ export class ClaudeAgent implements Agent {
     const { code, error } = await closed;
     signal.removeEventListener('abort', stop);
     // A resumed session reports its running total, which includes what the task has already paid for.
-    const costUsd = Math.max(0, (final?.total_cost_usd ?? 0) - (context.resume ? task.costUsd : 0));
+    const costUsd = Math.max(0, (final?.total_cost_usd ?? 0) - (context.resume ? task.costUsd - (task.earlierCostUsd ?? 0) : 0));
     if (final && !final.is_error && (final.subtype ?? 'success') === 'success') return { ok: true, costUsd };
     const why = final?.subtype === 'error_max_budget_usd' ? 'The agent reached its spending limit'
       : error?.includes('ENOENT') ? 'Claude Code is not installed'
       : final?.result || error || stderr.trim() || `Claude Code stopped with code ${code}`;
-    return { ok: false, costUsd, error: clip(why, 600) };
+    return { ok: false, costUsd, error: clip(why, 600), ...(context.resume && why.includes('No conversation found') ? { lost: true } : {}) };
   }
 }
 
