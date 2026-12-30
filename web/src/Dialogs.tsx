@@ -23,12 +23,16 @@ function useSubmit(action: () => Promise<void>) {
 
 export function ProjectDialog({ onClose, onAdded }: { onClose(): void; onAdded(p: Project): void }) {
   const [path, setPath] = useState('');
-  const { busy, error, submit } = useSubmit(async () => onAdded(await api.addProject(path)));
+  const [target, setTarget] = useState('');
+  const { busy, error, submit } = useSubmit(async () => onAdded(await api.addProject(path, target)));
   return (
-    <Dialog title="Open a project" intro="Approved work is merged into the branch that is checked out there now." onClose={onClose}>
+    <Dialog title="Open a project" intro="Agents work in copies of it. Approved work is merged into one of its branches." onClose={onClose}>
       <form onSubmit={submit}>
         <label>Folder of a Git repository
           <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/Users/you/code/my-app" required autoFocus spellCheck={false} />
+        </label>
+        <label>Branch to merge into <span className="quiet">(optional)</span>
+          <input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="The one checked out there now" spellCheck={false} autoCapitalize="off" />
         </label>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="row end"><button type="button" onClick={onClose}>Cancel</button><button className="primary" disabled={busy}>Open project</button></div>

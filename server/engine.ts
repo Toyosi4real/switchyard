@@ -110,7 +110,8 @@ export class Engine {
     const repo = await Repo.open(typed === '~' || typed.startsWith('~/') ? path.join(os.homedir(), typed.slice(1)) : typed);
     const branch = target?.trim() || await repo.currentBranch();
     if (!branch) throw new UserError('Check out a branch in that repository first');
-    await repo.resolve(`refs/heads/${branch}`).catch(() => { throw new UserError(`Branch ${branch} has no commits yet`); });
+    // Only the branch that is checked out can exist without a commit. A name that was typed and is not found is a slip of the hand.
+    await repo.resolve(`refs/heads/${branch}`).catch(() => { throw new UserError(target?.trim() ? `There is no branch called ${branch} in that repository` : `Branch ${branch} has no commits yet`); });
     const existing = this.#store.projects().find((p) => p.path === repo.path && p.target === branch);
     if (existing) return existing;
     const project = { id: randomUUID(), name: path.basename(repo.path), path: repo.path, target: branch };

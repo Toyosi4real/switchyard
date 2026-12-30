@@ -11,7 +11,7 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
-  addProject: (path: string) => request<Project>('/api/projects', { path }),
+  addProject: (path: string, target = '') => request<Project>('/api/projects', { path, target }),
   addSample: () => request<Project>('/api/sample', {}),
   addTask: (task: NewTask) => request<Task>('/api/tasks', task),
   setParallel: (maxParallel: number) => request('/api/settings', { maxParallel }),

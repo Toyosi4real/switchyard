@@ -25,6 +25,8 @@ npm start
 
 Open <http://localhost:4317> and choose **Try the sample project**. It uses a scripted demo agent, so it costs nothing and needs no account. Two of its five tasks clash on purpose, and a third passes its own check but fails once another task is merged. Approve all five and start the merge train to see both caught.
 
+For your own code, choose **Open a project** and enter the folder of a Git repository. Approved work is merged into the branch checked out there, unless you name another. The same folder can be opened once per branch.
+
 Real agents use your Claude Code plan or API credit. Every task has a spending limit per run.
 
 Press <kbd>⌘K</kbd> (<kbd>Ctrl</kbd> <kbd>K</kbd> elsewhere) to search tasks, start a new one, approve and start a merge train, stop it, or switch project from the keyboard.

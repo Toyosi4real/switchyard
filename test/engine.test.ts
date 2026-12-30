@@ -46,12 +46,18 @@ test('explains why a folder cannot be opened as a project', async (t) => {
   await fs.mkdir(empty);
   git(empty, 'init', '-q', '-b', 'main');
   await assert.rejects(engine.addProject(empty), /main has no commits yet/);
-  await assert.rejects(engine.addProject(repo, 'no-such-branch'), /no-such-branch/);
+  await assert.rejects(engine.addProject(repo, 'no-such-branch'), /no branch called no-such-branch/);
+  await assert.rejects(engine.addProject(repo, '--all'), /no branch called --all/);
+  git(repo, 'branch', 'release');
+  const release = await engine.addProject(repo, ' release ');
+  assert.equal(release.target, 'release');
+  assert.notEqual(release.id, project.id, 'the same folder with another branch is another project');
+  assert.equal((await engine.addProject(repo, 'release')).id, release.id);
   await fs.mkdir(path.join(repo, 'sub'));
   assert.equal((await engine.addProject(path.join(repo, 'sub'))).id, project.id, 'a folder inside a project is that project');
   git(repo, 'checkout', '-q', '--detach');
   await assert.rejects(engine.addProject(repo), /Check out a branch/);
-  assert.equal(store.projects().length, 1);
+  assert.equal(store.projects().length, 2);
 });
 
 test('runs only as many agents as allowed, then starts the next', async (t) => {
