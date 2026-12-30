@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { canBoard, canDo, conflictNote, isActive, isConflicted, trainOrder, FORCE, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
+import { CHECK_LIMIT, canBoard, canDo, conflictNote, isActive, isConflicted, trainOrder, FORCE, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
 import type { Agent, AgentOutcome } from './agents/agent.ts';
 import { GitError, Repo, type Worktree } from './git.ts';
 import { isOurProcess, killGroup, runCheck } from './process.ts';
@@ -21,7 +21,7 @@ const CHECK_MINUTES = 5;
 export function checkMinutes(value: string | undefined): number {
   if (value === undefined || value.trim() === '') return CHECK_MINUTES;
   const minutes = Number(value);
-  if (!(minutes >= 1 && minutes <= 240)) throw new UserError(`SWITCHYARD_CHECK_MINUTES must be a number from 1 to 240, not "${value}".`);
+  if (!(minutes >= CHECK_LIMIT.min && minutes <= CHECK_LIMIT.max)) throw new UserError(`SWITCHYARD_CHECK_MINUTES must be a number from ${CHECK_LIMIT.min} to ${CHECK_LIMIT.max}, not "${value}".`);
   return minutes;
 }
 const MARKER = /^(<{7}|>{7}) /m;
@@ -32,7 +32,8 @@ export class Engine {
   readonly #store: Store;
   readonly #dataDir: string;
   readonly #agents: Record<AgentKind, Agent>;
-  readonly #checkMs: number;
+  /** The limit for projects that do not set their own. */
+  readonly checkMinutes: number;
   readonly #running = new Map<string, { controller: AbortController; done: Promise<void> }>();
   /** One merge at a time per project, so each is checked against the result of the last. */
   readonly #mergeQueues = new Map<string, Promise<unknown>>();
@@ -44,7 +45,7 @@ export class Engine {
   readonly #closing = new AbortController();
 
   constructor({ store, dataDir, agents, checkMinutes: minutes = CHECK_MINUTES }: EngineOptions) {
-    this.#checkMs = minutes * 60_000;
+    this.checkMinutes = minutes;
     this.#store = store;
     this.#dataDir = dataDir;
     this.#agents = agents;
@@ -191,6 +192,13 @@ export class Engine {
     this.pump();
   }
 
+  /** How long a check may run in this project. Null goes back to the usual limit. A check already running keeps the one it started with. */
+  setCheckMinutes(projectId: string, minutes: number | null): void {
+    const { checkMinutes: _, ...project } = this.#store.project(projectId) ?? (() => { throw new UserError('Unknown project'); })();
+    if (minutes !== null && !(minutes >= CHECK_LIMIT.min && minutes <= CHECK_LIMIT.max)) throw new UserError(`A check can be given from ${CHECK_LIMIT.min} to ${CHECK_LIMIT.max} minutes`);
+    this.#store.saveProject(minutes === null ? project : { ...project, checkMinutes: minutes });
+  }
+
   /** Start queued tasks, oldest first, while there is room. Safe to call at any time. */
   pump(): void {
     if (this.#stopping) return;
@@ -300,12 +308,14 @@ export class Engine {
 
   /** Dependencies are not in Git, so the project's own node_modules is lent to the check, read-only. */
   async #check(command: string, cwd: string, project: Project, signal: AbortSignal): Promise<{ ok: boolean; output: string; ms: number }> {
+    // Read now, because the limit may have been raised since this task or train set off.
+    const minutes = this.#store.project(project.id)?.checkMinutes ?? this.checkMinutes;
     const tmp = await fs.mkdtemp(path.join(this.#dataDir, 'check-'));
     const modules = path.join(project.path, 'node_modules');
     const link = path.join(cwd, 'node_modules');
     const lent = await fs.access(modules).then(() => fs.symlink(modules, link)).then(() => true, () => false);
     try {
-      return await runCheck(command, { cwd, tmp, readable: lent ? [modules] : [], timeoutMs: this.#checkMs, timeoutHint: 'To allow more time, start Switchyard with SWITCHYARD_CHECK_MINUTES set to a larger number.', signal });
+      return await runCheck(command, { cwd, tmp, readable: lent ? [modules] : [], timeoutMs: minutes * 60_000, timeoutHint: 'To allow more time, raise the limit in the settings of this project, then run the check again.', signal });
     } finally {
       if (lent) await fs.unlink(link).catch(() => { /* the check removed it */ });
       await fs.rm(tmp, { recursive: true, force: true });

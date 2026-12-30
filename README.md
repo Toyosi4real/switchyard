@@ -77,7 +77,7 @@ An agent's output is treated as untrusted.
 - Checks are only sandboxed on macOS. Elsewhere they run with your permissions, and the app says so. Linux is untested.
 - Agents cannot run commands, so they learn about a failing check only when you send it back to them.
 - The check cannot use the network, so tests that need it will fail.
-- A check is stopped after five minutes and counted as failed. `SWITCHYARD_CHECK_MINUTES` raises that.
+- A check is stopped after five minutes and counted as failed. Each project can have a limit of its own, under **Settings for this project** in the project menu, and `SWITCHYARD_CHECK_MINUTES` changes the usual one.
 - An agent is confined by Claude Code's own restricted mode, not by the sandbox used for checks.
 - The cost of a run you stop is not reported by Claude Code, so it is missing from the total until the task continues.
 - There is no sign-in. It is built for one person on one computer.

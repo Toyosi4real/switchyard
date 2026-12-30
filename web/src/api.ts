@@ -13,6 +13,7 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
 export const api = {
   addProject: (path: string, target = '') => request<Project>('/api/projects', { path, target }),
   removeProject: (id: string) => request(`/api/projects/${id}/remove`, {}),
+  setCheckMinutes: (id: string, checkMinutes: number | null) => request(`/api/projects/${id}/settings`, { checkMinutes }),
   addSample: () => request<Project>('/api/sample', {}),
   addTask: (task: NewTask) => request<Task>('/api/tasks', task),
   setParallel: (maxParallel: number) => request('/api/settings', { maxParallel }),

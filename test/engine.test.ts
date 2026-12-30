@@ -448,8 +448,17 @@ test('a check that runs too long is stopped, and the limit can be changed', asyn
   const task = hurried.addTask({ projectId: project.id, title: 'Slow check', prompt: 'do it', agent: 'demo', model: 'slow', check: 'echo started; sleep 20', budgetUsd: 1 });
   const done = await until(task.id, 'review');
   assert.equal(done.checkResult!.ok, false);
-  assert.match(done.checkResult!.output, /^started\nStopped after 0 seconds\. To allow more time, start Switchyard with SWITCHYARD_CHECK_MINUTES/);
+  assert.match(done.checkResult!.output, /^started\nStopped after 0 seconds\. To allow more time, raise the limit in the settings of this project/);
   assert.ok(done.checkResult!.ms < 5000);
+
+  hurried.setCheckMinutes(project.id, 1);
+  store.update(task.id, { check: 'sleep 1; echo finished' });
+  await hurried.act(task.id, 'recheck');
+  assert.equal((await until(task.id, 'review')).checkResult!.output, 'finished', 'the project has a limit of its own');
+  for (const bad of [0, 0.5, 241, NaN]) assert.throws(() => hurried.setCheckMinutes(project.id, bad), /from 1 to 240 minutes/);
+  assert.throws(() => hurried.setCheckMinutes('nobody', 5), /Unknown project/);
+  hurried.setCheckMinutes(project.id, null);
+  assert.deepEqual(store.project(project.id), project, 'and can go back to the usual one');
 
   assert.deepEqual([undefined, '', ' ', '1', '12.5', '240'].map(checkMinutes), [5, 5, 5, 1, 12.5, 240]);
   for (const bad of ['0', '0.5', '241', '-3', 'ten', 'Infinity']) assert.throws(() => checkMinutes(bad), /must be a number from 1 to 240, not "/, bad);

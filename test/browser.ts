@@ -54,9 +54,9 @@ export class Page {
   }
   see = (text: string): Promise<void> => this.until(`document.body.innerText.includes(${JSON.stringify(text)})`);
 
-  /** Clicks the first button that starts with this text or has it as its label, once it can be clicked. */
+  /** Clicks the first button, or row of the search, that starts with this text or has it as its label, once it can be clicked. */
   async click(name: string): Promise<void> {
-    const button = `[...document.querySelectorAll('button')].filter((b) => !b.disabled && b.checkVisibility()).find((b) => b.innerText.trim().startsWith(${JSON.stringify(name)}) || b.ariaLabel === ${JSON.stringify(name)})`;
+    const button = `[...document.querySelectorAll('button, [role=option]')].filter((b) => !b.disabled && b.checkVisibility()).find((b) => b.innerText.trim().startsWith(${JSON.stringify(name)}) || b.ariaLabel === ${JSON.stringify(name)})`;
     await this.until(button);
     await this.run(`${button}.click()`);
   }
@@ -122,5 +122,7 @@ export async function openPage(t: TestContext, { store, engine, first }: Pick<Aw
   await page.send('Runtime.enable');
   await page.send('Page.enable');
   await page.send('Page.navigate', { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/${hash}` });
+  // Keys pressed before the interface is up would go nowhere.
+  await page.until(`document.querySelector('h1')`);
   return page;
 }

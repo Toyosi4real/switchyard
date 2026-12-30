@@ -11,6 +11,8 @@ export interface Project {
   path: string;
   /** The branch that approved work is merged into. */
   target: string;
+  /** How long a check may run here. Left out when the project follows the usual limit. */
+  checkMinutes?: number;
 }
 
 export interface CheckResult { ok: boolean; output: string; ms: number; where: 'branch' | 'merged' }
@@ -75,6 +77,8 @@ export type AppEvent = { seq: number } & (
   | { type: 'removed'; projectId: string }
 );
 
+export const CHECK_LIMIT = { min: 1, max: 240 } as const;
+
 export interface Settings { maxParallel: number }
 
 export interface Snapshot {
@@ -87,6 +91,8 @@ export interface Snapshot {
   trains: Train[];
   claudeVersion: string | null;
   sandboxed: boolean;
+  /** The limit on a check for projects that do not set their own. */
+  checkMinutes: number;
 }
 
 export type LineKind = 'same' | 'add' | 'del';

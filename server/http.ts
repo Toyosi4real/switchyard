@@ -57,12 +57,13 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
     const [kind, id, verb] = url.pathname.slice('/api/'.length).split('/');
     const route = `${req.method} ${kind}${id ? '/:id' : ''}${verb ? `/${verb}` : ''}`;
     switch (route) {
-      case 'GET state': return { seq: store.lastSeq(), db: store.id, projects: store.projects(), tasks: store.tasks(), settings: store.settings(), trains: store.trains(), claudeVersion, sandboxed: canSandbox } satisfies Snapshot;
+      case 'GET state': return { seq: store.lastSeq(), db: store.id, projects: store.projects(), tasks: store.tasks(), settings: store.settings(), trains: store.trains(), claudeVersion, sandboxed: canSandbox, checkMinutes: engine.checkMinutes } satisfies Snapshot;
       case 'GET tasks/:id/activity': return store.activity(id!);
       case 'GET tasks/:id/diff': return await engine.diff(id!);
       case 'GET projects/:id/clashes': return await engine.clashes(id!);
       case 'POST projects': { const b = await readJson(req); return await engine.addProject(text(b.path), text(b.target)); }
       case 'POST projects/:id/remove': { await engine.removeProject(id!); return {}; }
+      case 'POST projects/:id/settings': { const { checkMinutes } = await readJson(req); engine.setCheckMinutes(id!, checkMinutes === null ? null : Number(checkMinutes)); return {}; }
       case 'POST sample': return await engine.addSample();
       case 'POST settings': { engine.setParallel(Number((await readJson(req)).maxParallel)); return {}; }
       case 'POST trains': {

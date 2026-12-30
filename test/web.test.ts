@@ -68,3 +68,22 @@ test('the keyboard opens the search, finds a task and stops it', options, async 
   await page.see('You stopped this task');
   assert.deepEqual(page.errors, []);
 });
+
+test('a project is given a longer time limit for its checks, and goes back to the usual one', options, async (t) => {
+  const s = await setup(t);
+  const page = await openPage(t, s);
+  const save = async (value: string): Promise<void> => {
+    await page.press('k', 'Meta');
+    await page.click('Settings for repo');
+    await page.until(`document.activeElement.type === 'number'`);
+    await page.run('document.activeElement.select()');
+    if (value) await page.type(value); else await page.run(`document.execCommand('delete')`);
+    await page.click('Save');
+    await page.until(`!document.querySelector('dialog')`);
+  };
+  await save('30');
+  assert.equal(s.store.project(s.project.id)!.checkMinutes, 30);
+  await save('');
+  assert.equal(s.store.project(s.project.id)!.checkMinutes, undefined);
+  assert.deepEqual(page.errors, []);
+});

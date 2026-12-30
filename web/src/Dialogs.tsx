@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import type { Project, Task } from '../../shared/types.ts';
+import { CHECK_LIMIT, type Project, type Task } from '../../shared/types.ts';
 import { api } from './api.ts';
 import { Dialog, SEND_KEYS, sendWithEnter } from './parts.tsx';
 
@@ -37,6 +37,23 @@ export function ProjectDialog({ onClose, onAdded }: { onClose(): void; onAdded(p
         </label>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="row end"><button type="button" onClick={onClose}>Cancel</button><button className="primary" disabled={busy}>Open project</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+export function ProjectSettingsDialog({ project, usual, onClose }: { project: Project; usual: number; onClose(): void }) {
+  const [minutes, setMinutes] = useState(String(project.checkMinutes ?? ''));
+  const { busy, error, submit } = useSubmit(async () => { await api.setCheckMinutes(project.id, minutes.trim() === '' ? null : Number(minutes)); onClose(); });
+  return (
+    <Dialog title={`Settings for ${project.name}`} intro={`${project.path}, merging into ${project.target}`} onClose={onClose}>
+      <form onSubmit={submit}>
+        <label>Time limit for a check, in minutes
+          <input type="number" min={CHECK_LIMIT.min} max={CHECK_LIMIT.max} step="any" value={minutes} onChange={(e) => setMinutes(e.target.value)} placeholder={`${usual}, the usual limit`} aria-describedby="limit-help" />
+        </label>
+        <p className="quiet" id="limit-help">A check that runs longer is stopped and counts as failed. Leave this empty to follow the usual limit. Checks that are already running keep the limit they started with.</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="row end"><button type="button" onClick={onClose}>Cancel</button><button className="primary" disabled={busy}>Save</button></div>
       </form>
     </Dialog>
   );
