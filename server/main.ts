@@ -11,6 +11,32 @@ import { createServer } from './http.ts';
 import { Store } from './store.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+const HELP = `Usage: switchyard
+
+Starts Switchyard and prints the address to open in a browser. It takes no arguments.
+Settings are read from the environment:
+
+  PORT                      the port to listen on (default 4317)
+  SWITCHYARD_HOME           where tasks, history and working copies are kept (default ~/.switchyard)
+  SWITCHYARD_CHECK_MINUTES  how long a check may run before it is stopped (default 5)
+
+  -h, --help                show this
+  -v, --version             show the version`;
+const [argument] = process.argv.slice(2);
+if (argument === '--help' || argument === '-h') {
+  console.log(HELP);
+  process.exit(0);
+}
+if (argument === '--version' || argument === '-v') {
+  console.log((JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string }).version);
+  process.exit(0);
+}
+// Something like "--port 3000" used to be ignored without a word, and the server came up on the usual port.
+if (argument !== undefined) {
+  console.error(`Switchyard takes no arguments, so "${argument}" was not understood.\n\n${HELP}`);
+  process.exit(1);
+}
 const dataDir = path.resolve(process.env.SWITCHYARD_HOME ?? path.join(os.homedir(), '.switchyard'));
 const port = Number(process.env.PORT ?? 4317);
 if (!Number.isInteger(port) || port < 1 || port > 65_535) {

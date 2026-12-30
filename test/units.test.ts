@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -226,6 +226,19 @@ test('a page that was following a different database is told to load everything 
   assert.equal(await start(`after=${seq}&db=another`), 'event: reset\ndata: {}\n\n');
   assert.equal(await start(`after=${seq + 1000}&db=${db}`), 'event: reset\ndata: {}\n\n');
   assert.equal(await start(`after=0&db=${db}`, { 'last-event-id': String(seq + 1000) }), 'event: reset\ndata: {}\n\n', 'a browser that reconnects names its place in a header');
+});
+
+test('the command explains itself and refuses arguments it would otherwise ignore', () => {
+  const run = (...args: string[]) => spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../server/main.ts'), ...args], { encoding: 'utf8', timeout: 20_000 });
+  const help = run('--help');
+  assert.equal(help.status, 0);
+  for (const setting of ['PORT', 'SWITCHYARD_HOME', 'SWITCHYARD_CHECK_MINUTES']) assert.match(help.stdout, new RegExp(`^  ${setting} `, 'm'));
+  assert.equal(run('-h').stdout, help.stdout);
+  assert.match(run('--version').stdout, /^\d+\.\d+\.\d+\n$/);
+  const wrong = run('--port', '3000');
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, /takes no arguments, so "--port" was not understood/);
+  assert.match(wrong.stderr, /PORT {2,}the port to listen on/, 'and it shows what would have worked');
 });
 
 test('says how to build the interface when it has not been built', async (t) => {
