@@ -8,11 +8,20 @@ import { Delta, Icon, SEND_KEYS, STATUS, Signal, clock, lookOf, money, plural, s
 type Tab = 'changes' | 'activity' | 'check';
 interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; clashes: Clash[]; sandboxed: boolean; /** Whether this is approved for the next train. Null while one is running. */ boarded: boolean | null; onBoard(on: boolean): void; onBack(): void; onSelect(id: string): void }
 
+/** A review in progress, kept while the reviewer looks at another task, such as the one this clashes with. */
+const drafts = new Map<string, { head: string; message: string; comments: Comment[] }>();
+
 export function TaskView({ task, project, tasks, live, clashes, sandboxed, boarded, onBoard, onBack, onSelect }: Props) {
   const [chosen, setChosen] = useState<Tab | null>(null);
   const tab = chosen ?? (task.head && !isActive(task.status) && task.status !== 'queued' ? 'changes' : 'activity');
-  const [comments, setComments] = useState<Comment[]>([]);
-  const [message, setMessage] = useState('');
+  // Comments point at lines of one version, so a draft is only offered back for the version it was written on.
+  const draft = drafts.get(task.id)?.head === task.head ? drafts.get(task.id) : undefined;
+  const [comments, setComments] = useState<Comment[]>(draft?.comments ?? []);
+  const [message, setMessage] = useState(draft?.message ?? '');
+  useEffect(() => {
+    if (message || comments.length) drafts.set(task.id, { head: task.head, message, comments });
+    else drafts.delete(task.id);
+  }, [task.id, task.head, message, comments]);
   const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState<'discard' | 'merge' | null>(null);
@@ -24,7 +33,8 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, board
     : (task.status === 'review' || task.status === 'failed') && task.finishedAt !== null ? `Took ${duration(task.finishedAt - task.startedAt)}` : null;
 
   // Old comments point at lines that may no longer exist after a new version.
-  useEffect(() => setComments([]), [task.head]);
+  const head = useRef(task.head);
+  useEffect(() => { if (head.current !== task.head) { head.current = task.head; setComments([]); } }, [task.head]);
 
   const act = async (action: Action, text = ''): Promise<void> => {
     setBusy(action);
