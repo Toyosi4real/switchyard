@@ -14,7 +14,11 @@ export function Changes({ task, comments, onComments }: { task: Task; comments: 
   return (
     <div className="changes">
       {files.length > 1 && <nav aria-label="Changed files">{files.map((f, i) => { const cut = f.path.lastIndexOf('/') + 1; return <button key={f.path} onClick={() => document.getElementById(`file-${i}`)?.scrollIntoView({ block: 'start' })}><span className="title">{f.path.slice(cut)}<small>{f.path.slice(0, cut)}</small></span><Delta stats={f} /></button>; })}</nav>}
-      <div className="files">{files.map((f, i) => <File key={f.path} id={`file-${i}`} file={f} comments={comments} onComments={onComments} />)}</div>
+      <div className="files">
+        {files.map((f, i) => <File key={f.path} id={`file-${i}`} file={f} comments={comments} onComments={onComments} />)}
+        {/* Only so many files are sent to the page. Saying nothing would make a larger change look fully reviewed. */}
+        {task.stats && task.stats.files > files.length && <p className="note warn" role="note">Only the first {files.length} of {task.stats.files} changed files are shown here. To see the rest, run <code>git diff {task.status === 'merged' ? `${task.mergeCommit.slice(0, 10)}^1 ${task.mergeCommit.slice(0, 10)}` : `...${task.branch}`}</code> in your folder.</p>}
+      </div>
     </div>
   );
 }
