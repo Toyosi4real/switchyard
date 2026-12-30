@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { canBoard, type Project, type Task } from '../../shared/types.ts';
-import { api, useAppState, useLoaded, type AppState } from './api.ts';
+import { api, useAppState, useLoaded, useRoute, type AppState } from './api.ts';
 import { NewTaskDialog, ProjectDialog, RemoveProjectDialog } from './Dialogs.tsx';
 import { Overview } from './Overview.tsx';
 import { Palette } from './Palette.tsx';
@@ -66,13 +66,14 @@ const Tracks = () => (
 );
 
 function Workspace({ state }: { state: AppState }) {
-  const [projectId, setProjectId] = useState(state.projects.at(-1)!.id);
-  const [taskId, setTaskId] = useState<string | null>(null);
+  const route = useRoute();
   const [dialog, setDialog] = useState<'task' | 'project' | 'remove' | 'search' | null>(null);
   const [error, setError] = useState('');
-  const project = state.projects.find((p) => p.id === projectId) ?? state.projects[0]!;
+  const project = state.projects.find((p) => route.project !== '' && p.id.startsWith(route.project)) ?? state.projects.at(-1)!;
   const tasks = useMemo(() => state.tasks.filter((t) => t.projectId === project.id), [state.tasks, project.id]);
-  const selected = tasks.find((t) => t.id === taskId) ?? null;
+  const selected = tasks.find((t) => route.task !== '' && t.id.startsWith(route.task)) ?? null;
+  const taskId = selected?.id ?? null;
+  const setTaskId = (id: string | null): void => route.go(project.id, id);
 
   const reviewKey = tasks.filter((t) => t.status === 'review').map((t) => t.head).join();
   const { data: clashes } = useLoaded(`${project.id}:${reviewKey}`, () => api.clashes(project.id));
@@ -91,7 +92,7 @@ function Workspace({ state }: { state: AppState }) {
   const waiting = tasks.filter((t) => GROUPS[0]!.has.includes(t.status)).length;
   useEffect(() => { document.title = waiting ? `(${waiting}) Switchyard` : 'Switchyard'; }, [waiting]);
 
-  const choose = (p: Project) => { setProjectId(p.id); setTaskId(null); setDialog(null); };
+  const choose = (p: Project) => { route.go(p.id, null); setDialog(null); };
   const parallel = (n: number) => api.setParallel(n).then(() => setError(''), (e: Error) => setError(e.message));
   const active = state.tasks.filter((t) => t.status === 'running' || t.status === 'checking').length;
 

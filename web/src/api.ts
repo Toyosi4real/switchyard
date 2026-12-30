@@ -83,3 +83,24 @@ export function useLoaded<T>(key: string, load: () => Promise<T>): { data: T | n
   }, [key]); // eslint-disable-line -- `key` stands for everything `load` depends on
   return result.key === key ? result : { data: null, error: null };
 }
+
+/**
+ * Which project and task are open is kept in the address, so that reloading stays where you were,
+ * Back returns to where you came from, and a task can be bookmarked. Eight characters of an id are plenty.
+ */
+export function useRoute(): { project: string; task: string; go(project: string, task: string | null): void } {
+  const read = (): { project: string; task: string } => { const [, project = '', task = ''] = location.hash.split('/'); return { project, task }; };
+  const [route, setRoute] = useState(read);
+  useEffect(() => {
+    const follow = (): void => setRoute(read());
+    addEventListener('popstate', follow);
+    addEventListener('hashchange', follow);
+    return () => { removeEventListener('popstate', follow); removeEventListener('hashchange', follow); };
+  }, []);
+  const go = (project: string, task: string | null): void => {
+    const hash = `#/${project.slice(0, 8)}${task ? `/${task.slice(0, 8)}` : ''}`;
+    if (hash !== location.hash) history.pushState(null, '', hash);
+    setRoute(read());
+  };
+  return { ...route, go };
+}
