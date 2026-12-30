@@ -58,7 +58,7 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
     setChosen(next);
     document.getElementById(`tab-${next}`)?.focus();
   };
-  const feedback = [message.trim(), ...comments.map((c) => `${c.file}:${c.line} (${c.quote.trim().slice(0, 120)})\n${c.text}`)].filter(Boolean).join('\n\n');
+  const feedback = [message.trim(), ...comments.map((c) => `${c.file}:${c.line}${c.side === 'old' ? ' before your change, a line you removed' : ''} (${c.quote.trim().slice(0, 120)})\n${c.text}`)].filter(Boolean).join('\n\n');
   const conflicted = isConflicted(task);
   // It passed alone and failed once combined, so its agent needs the other work before it can fix anything.
   const outgrown = checkFailed && task.checkResult?.where === 'merged';
