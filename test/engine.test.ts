@@ -179,6 +179,31 @@ test('work that conflicts with the branch is not said to clash with every newer 
   assert.deepEqual(await engine.clashes(newer.projectId), [{ a: newer.id, b: rival.id, files: ['b.txt'] }]);
 });
 
+test('work that no longer fits the branch is marked before anyone tries to merge it', async (t) => {
+  const { repo, engine, store, project, add, until } = await setup(t);
+  const [a, b, c] = [add(write('a.txt', 'one\nA\nthree\n')), add(write('a.txt', 'one\nB\nthree\n')), add(write('b.txt', 'sea\n'))];
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const late = add(async (x) => { await gate; await write('a.txt', 'one\nlate\nthree\n')(x); });
+  for (const x of [a, b, c]) await until(x.id, 'review');
+  const before = git(repo, 'rev-parse', 'main');
+  await engine.act(a.id, 'approve');
+  assert.equal(store.task(b.id)!.note, 'This conflicts with main in a.txt. Ask the agent to resolve it.');
+  assert.equal(store.task(c.id)!.note, '', 'what still fits is left alone');
+  release();
+  assert.match((await until(late.id, 'review')).note, /^This conflicts with main in a\.txt/, 'work that finishes after the branch moved says so from the start');
+
+  // The person takes the merge back in their own terminal.
+  git(repo, 'reset', '-q', '--hard', before);
+  await engine.clashes(project.id);
+  assert.deepEqual([store.task(b.id)!.note, store.task(late.id)!.note], ['', '']);
+  // And commits something of their own that gets in the way.
+  await fs.writeFile(path.join(repo, 'b.txt'), 'mine\n');
+  git(repo, 'commit', '-qam', 'mine');
+  await engine.clashes(project.id);
+  assert.match(store.task(c.id)!.note, /^This conflicts with main in b\.txt/);
+});
+
 test('leftover conflict markers are caught', async (t) => {
   const { engine, add, until } = await setup(t);
   const a = add(write('a.txt', 'one\nA\nthree\n'));

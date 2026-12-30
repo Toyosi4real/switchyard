@@ -33,6 +33,7 @@ test('a change is reviewed with a comment on a line, sent back and then merged',
   const page = await openPage(t, { store, engine, first }, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
   await page.see('TWO');
   await page.click('Comment on line 2');
+  await page.until(`document.activeElement.ariaLabel === 'Comment'`);
   await page.type('Use a digit');
   await page.press('Enter', 'Meta');
   await page.see('Send with 1 comment');
@@ -55,7 +56,9 @@ test('the keyboard opens the search, finds a task and stops it', options, async 
   const page = await openPage(t, { store, engine, first });
   await page.see('2 agents at work');
   await page.press('k', 'Meta');
+  await page.until(`document.activeElement.role === 'combobox'`);
   await page.type('login');
+  await page.until(`document.querySelector('[role=option][aria-selected=true]')?.innerText.startsWith('Rename')`);
   await page.press('Enter');
   await page.until(`document.querySelector('h1').innerText === 'Rename the login page'`);
   assert.equal(await page.run('location.hash.split("/").length'), 3, 'the address names the task');

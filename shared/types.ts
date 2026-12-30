@@ -131,7 +131,9 @@ export function trainOrder(tasks: readonly Pick<Task, 'id' | 'createdAt'>[], cla
   return tasks.map((t, i) => ({ t, i, n: count(t.id) })).sort((x, y) => x.n - y.n || x.t.createdAt - y.t.createdAt || x.i - y.i).map((x) => x.t.id);
 }
 
-/** A merge found that this task conflicts with the target branch, and its agent has not resolved that yet. */
+export const conflictNote = (target: string, files: readonly string[]): string => `This conflicts with ${target} in ${files.join(', ')}. Ask the agent to resolve it.`;
+
+/** This task conflicts with the target branch, and its agent has not resolved that yet. */
 export const isConflicted = (task: Pick<Task, 'status' | 'note'>): boolean => task.status === 'review' && task.note.startsWith('This conflicts with');
 
 /** A task can join a train when it is waiting for review, its own check did not fail and it is not known to conflict. */

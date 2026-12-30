@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { canBoard, canDo, isActive, isConflicted, trainOrder, FORCE, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
+import { canBoard, canDo, conflictNote, isActive, isConflicted, trainOrder, FORCE, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
 import type { Agent } from './agents/agent.ts';
 import { GitError, Repo, type Worktree } from './git.ts';
 import { isOurProcess, killGroup, runCheck } from './process.ts';
@@ -275,7 +275,10 @@ export class Engine {
         store.log({ taskId: id, kind: 'system', text: result.ok ? 'The check passed' : 'The check failed' });
         store.update(id, { checkResult: { ...result, where: 'branch' } });
       }
-      store.update(id, { status: 'review', finishedAt: Date.now() });
+      // The branch may have moved on while the agent worked.
+      const conflicts = await this.#withBranch(repo, project, task.head).catch(() => []);
+      if (stopped()) return;
+      store.update(id, { status: 'review', note: conflicts.length > 0 ? conflictNote(project.target, conflicts) : '', finishedAt: Date.now() });
     } catch (error) {
       if (stopped()) return;
       store.update(id, { status: 'failed', pid: null, note: error instanceof Error ? error.message : String(error), finishedAt: Date.now() });
@@ -373,7 +376,7 @@ export class Engine {
       const { project, repo } = await this.#open(task);
       const tip = await repo.resolve(`refs/heads/${project.target}`);
       const { tree, conflicts } = await repo.tryMerge(tip, task.head);
-      if (conflicts.length > 0) return back(`This conflicts with ${project.target} in ${conflicts.join(', ')}. Ask the agent to resolve it.`);
+      if (conflicts.length > 0) return back(conflictNote(project.target, conflicts));
       const commit = await repo.commitTree(tree, [tip, task.head], `Merge "${task.title}"`);
       if (task.check && !force && await repo.mergeBase(tip, task.head) !== tip) {
         // A crash during an earlier attempt can leave this copy behind, and Git will not reuse the folder.
@@ -389,6 +392,7 @@ export class Engine {
       store.log({ taskId: task.id, kind: 'system', text: `Merged into ${project.target}${force ? ', although the check failed' : ''}` });
       store.update(task.id, { status: 'merged', note: '', finishedAt: Date.now() });
       await repo.removeWorktree(task.worktree, task.branch);
+      await this.#flagConflicts(project.id);
     } catch (error) {
       if (store.task(task.id)!.status === 'merging') back(error instanceof Error ? error.message : String(error));
     } finally {
@@ -421,7 +425,7 @@ export class Engine {
     const repo = await Repo.open(project.path);
     // Better to refuse now than after every combination has been checked.
     await repo.assertClean(project.target, 'start the train again');
-    const clashes = await this.clashes(projectId);
+    const { clashes } = await this.#predict(projectId);
     // Everything may have changed while Git was being asked, and nothing below waits.
     const tasks = validate();
     const order = trainOrder(tasks, clashes);
@@ -441,7 +445,7 @@ export class Engine {
     const run = previous.catch(() => {}).then(() => runTrain({
       store: this.#store, repo, project, clashes, scratch: path.join(this.#dataDir, 'worktrees', `train-${train.id}`),
       check: (command, cwd, signal) => this.#check(command, cwd, project, signal), stop: stop.signal, closing: this.#closing.signal,
-    }, train.id)).finally(() => this.#trains.delete(train.id));
+    }, train.id)).finally(() => this.#trains.delete(train.id)).then(() => this.#flagConflicts(projectId));
     this.#mergeQueues.set(projectId, run);
     void run.catch((error: unknown) => console.error(error));
     return train;
@@ -468,39 +472,67 @@ export class Engine {
     return await repo.diff(await repo.mergeBase(`refs/heads/${project.target}`, task.head), task.head);
   }
 
-  /**
-   * Which finished tasks could not both be merged, worked out before anyone tries. Each pair is
-   * merged into the branch one after the other, inside Git's object store. Merging the two with each
-   * other would not do: work begun before the branch last moved would seem to clash with everything
-   * begun after it, when its quarrel is with the branch.
-   */
+  /** Which finished tasks could not both be merged. Asking also brings the marks on conflicting work up to date. */
   async clashes(projectId: string): Promise<Clash[]> {
+    return await this.#flagConflicts(projectId);
+  }
+
+  /**
+   * Mark finished work that the branch has moved away from, so that nobody has to try a merge to find
+   * out, and take the mark off again if the branch was moved back. Merging one change is what usually
+   * puts another in conflict.
+   */
+  async #flagConflicts(projectId: string): Promise<Clash[]> {
+    const { clashes, conflicts } = await this.#predict(projectId);
+    const target = this.#store.project(projectId)?.target;
+    for (const [id, { head, files }] of conflicts) {
+      const task = this.#store.task(id);
+      // Anything may have happened to it while Git was being asked.
+      if (task?.status !== 'review' || task.head !== head || isConflicted(task) === files.length > 0) continue;
+      this.#store.update(id, { note: files.length > 0 ? conflictNote(target!, files) : '' });
+    }
+    return clashes;
+  }
+
+  // Commits never change, so neither do these answers.
+  async #cached(key: string, work: () => Promise<string[]>): Promise<string[]> {
+    let found = this.#clashCache.get(key);
+    if (!found) this.#clashCache.set(key, found = await work());
+    return found;
+  }
+
+  /** The files in which this commit conflicts with the branch as it is now. */
+  async #withBranch(repo: Repo, project: Project, head: string): Promise<string[]> {
+    const tip = await repo.resolve(`refs/heads/${project.target}`);
+    return await this.#cached(`${tip}!${head}`, async () => (await repo.tryMerge(tip, head)).conflicts);
+  }
+
+  /**
+   * What could not be merged, worked out before anyone tries: finished tasks that conflict with the
+   * branch, and pairs that conflict with each other. Each pair is merged into the branch one after the
+   * other, inside Git's object store. Merging the two with each other would not do: work begun before
+   * the branch last moved would seem to clash with everything begun after it, when its quarrel is with
+   * the branch.
+   */
+  async #predict(projectId: string): Promise<{ clashes: Clash[]; conflicts: Map<string, { head: string; files: string[] }> }> {
     const project = this.#store.project(projectId);
     if (!project) throw new UserError('Unknown project');
     const repo = await Repo.open(project.path);
     const tasks = this.#store.withStatus('review').filter((t) => t.projectId === projectId && t.head);
     const tip = await repo.resolve(`refs/heads/${project.target}`);
-    // Commits never change, so neither do these answers.
-    const cached = async (key: string, work: () => Promise<string[]>): Promise<string[]> => {
-      let found = this.#clashCache.get(key);
-      if (!found) this.#clashCache.set(key, found = await work());
-      return found;
-    };
-    /** The branch with this task merged into it, or nothing if that alone conflicts. */
-    const merged = async (head: string): Promise<string | undefined> => (await cached(`${tip}+${head}`, async () => {
-      const { tree, conflicts } = await repo.tryMerge(tip, head);
-      return conflicts.length > 0 ? [] : [await repo.commitTree(tree, [tip, head], 'Trial merge')];
-    }))[0];
-    const result: Clash[] = [];
-    for (const [i, a] of tasks.entries()) {
-      const base = await merged(a.head);
-      if (!base) continue;
-      for (const b of tasks.slice(i + 1)) {
-        if (!await merged(b.head)) continue;
-        const files = await cached(`${base}:${b.head}`, async () => (await repo.tryMerge(base, b.head)).conflicts);
-        if (files.length > 0) result.push({ a: a.id, b: b.id, files });
+    const conflicts = new Map<string, { head: string; files: string[] }>();
+    for (const { id, head } of tasks) conflicts.set(id, { head, files: await this.#withBranch(repo, project, head) });
+    const fits = tasks.filter((t) => conflicts.get(t.id)!.files.length === 0);
+    const clashes: Clash[] = [];
+    for (const [i, a] of fits.entries()) {
+      if (i === fits.length - 1) break;
+      /** The branch with this task merged into it. */
+      const [base] = await this.#cached(`${tip}+${a.head}`, async () => [await repo.commitTree((await repo.tryMerge(tip, a.head)).tree, [tip, a.head], 'Trial merge')]);
+      for (const b of fits.slice(i + 1)) {
+        const files = await this.#cached(`${base}:${b.head}`, async () => (await repo.tryMerge(base!, b.head)).conflicts);
+        if (files.length > 0) clashes.push({ a: a.id, b: b.id, files });
       }
     }
-    return result;
+    return { clashes, conflicts };
   }
 }
