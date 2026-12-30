@@ -193,6 +193,10 @@ test('serves the API and nothing outside its folder', async (t) => {
   assert.match((await long.json() as { error: string }).error, /at most 120 characters/);
   assert.equal(store.tasks().length, 0);
   assert.equal((await post('/api/projects', { path: '/' })).status, 400);
+  const gone = await post('/api/projects/no-such-project/remove', {});
+  assert.deepEqual([gone.status, await gone.json()], [400, { error: 'Unknown project' }]);
+  assert.equal((await post(`/api/projects/${project.id}/remove`, {})).status, 200);
+  assert.equal(((await (await fetch(`${base}/api/state`)).json()) as { projects: unknown[] }).projects.length, 0);
   const stream = await fetch(`${base}/api/stream?after=0`);
   const first = new TextDecoder().decode((await stream.body!.getReader().read()).value);
   assert.match(first, /^id: 1\ndata: \{"type":"project"/);

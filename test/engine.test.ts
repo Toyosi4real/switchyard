@@ -289,6 +289,42 @@ test('continuing after only the check was stopped runs the check again, not the 
   assert.equal(agent.prompts.length, 2);
 });
 
+test('removing a project forgets its tasks and unmerged work, and leaves the folder alone', async (t) => {
+  const { repo, dataDir, store, engine, project, add, until, started } = await setup(t);
+  const [merged, waiting, working] = [add(write('a.txt', 'merged\n')), add(write('b.txt', 'never merged\n')), add(hang)];
+  await until(merged.id, 'review');
+  await until(waiting.id, 'review');
+  await engine.act(merged.id, 'approve');
+  await started(working.id);
+  await assert.rejects(engine.removeProject(project.id), /"Task m2" is still at work in this project\. Stop it or wait/);
+  assert.equal(store.projects().length, 1, 'a refusal changes nothing');
+  await engine.act(working.id, 'cancel');
+
+  const events: string[] = [];
+  const stop = store.subscribe(store.lastSeq(), (e) => events.push(e.type));
+  await engine.removeProject(project.id);
+  stop();
+  assert.equal(events.at(-1), 'removed');
+  assert.deepEqual([store.projects(), store.tasks(), store.trains(), store.activity(waiting.id)], [[], [], [], []]);
+  assert.equal(git(repo, 'branch', '--list', 'switchyard/*'), '', 'no branch of ours is left in the repository');
+  assert.deepEqual(await fs.readdir(path.join(dataDir, 'worktrees')), []);
+  assert.equal(await read(repo, 'a.txt'), 'merged\n', 'what was merged stays merged');
+  assert.equal(await read(repo, 'b.txt'), 'bee\n');
+  await assert.rejects(engine.removeProject(project.id), /Unknown project/);
+  assert.equal((await engine.addProject(repo)).name, 'repo', 'it can be opened again');
+});
+
+test('removing the sample project deletes the sample itself', async (t) => {
+  const { store, dataDir, engine } = await setup(t);
+  const sample = await engine.addSample();
+  await fs.access(path.join(sample.path, 'package.json'));
+  for (const task of store.tasks().filter((x) => x.projectId === sample.id)) await engine.act(task.id, 'cancel');
+  await engine.removeProject(sample.id);
+  await assert.rejects(fs.access(sample.path));
+  assert.deepEqual(await fs.readdir(path.join(dataDir, 'samples')), []);
+  assert.equal(store.projects().length, 1, 'the other project is untouched');
+});
+
 test('no changes and thrown errors both end in a clear failure', async (t) => {
   const { add, until } = await setup(t);
   assert.match((await until(add(async () => {}).id, 'failed')).note, /without changing/);

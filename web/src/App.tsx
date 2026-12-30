@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { canBoard, type Project, type Task } from '../../shared/types.ts';
 import { api, useAppState, useLoaded, type AppState } from './api.ts';
-import { NewTaskDialog, ProjectDialog } from './Dialogs.tsx';
+import { NewTaskDialog, ProjectDialog, RemoveProjectDialog } from './Dialogs.tsx';
 import { Overview } from './Overview.tsx';
 import { Palette } from './Palette.tsx';
 import { Icon, Mark, Signal, money } from './parts.tsx';
@@ -68,7 +68,7 @@ const Tracks = () => (
 function Workspace({ state }: { state: AppState }) {
   const [projectId, setProjectId] = useState(state.projects.at(-1)!.id);
   const [taskId, setTaskId] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<'task' | 'project' | 'search' | null>(null);
+  const [dialog, setDialog] = useState<'task' | 'project' | 'remove' | 'search' | null>(null);
   const [error, setError] = useState('');
   const project = state.projects.find((p) => p.id === projectId) ?? state.projects[0]!;
   const tasks = useMemo(() => state.tasks.filter((t) => t.projectId === project.id), [state.tasks, project.id]);
@@ -107,9 +107,10 @@ function Workspace({ state }: { state: AppState }) {
       <aside>
         <div className="brand"><Mark /><strong>Switchyard</strong><button className="icon-button" aria-label="New task" onClick={() => setDialog('task')}><Icon name="plus" /></button></div>
         <label className="project"><span className="sr">Project</span>
-          <select value={project.id} onChange={(e) => (e.target.value === '+' ? setDialog('project') : choose(state.projects.find((p) => p.id === e.target.value)!))}>
+          <select value={project.id} onChange={(e) => (e.target.value === '+' ? setDialog('project') : e.target.value === '-' ? setDialog('remove') : choose(state.projects.find((p) => p.id === e.target.value)!))}>
             {state.projects.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.target})</option>)}
             <option value="+">Open another project...</option>
+            <option value="-">Remove this project...</option>
           </select><Icon name="chevron" />
         </label>
         <button className="find" onClick={() => setDialog('search')}><Icon name="search" />Search<kbd>{navigator.platform.startsWith('Mac') ? '⌘K' : 'Ctrl K'}</kbd></button>
@@ -152,6 +153,7 @@ function Workspace({ state }: { state: AppState }) {
 
       {dialog === 'task' && <NewTaskDialog project={project} claude={state.claudeVersion !== null} previous={tasks.filter((t) => t.agent === 'claude').at(-1)} onClose={() => setDialog(null)} onAdded={(t) => { setDialog(null); setTaskId(t.id); }} />}
       {dialog === 'project' && <ProjectDialog onClose={() => setDialog(null)} onAdded={choose} />}
+      {dialog === 'remove' && <RemoveProjectDialog project={project} tasks={tasks} onClose={() => setDialog(null)} />}
       {dialog === 'search' && <Palette tasks={tasks} onSelect={setTaskId} onClose={() => setDialog(null)} commands={[
         { name: 'New task', icon: 'plus', run: () => setDialog('task') },
         { name: 'Overview', icon: 'merge', run: () => setTaskId(null) },
@@ -160,6 +162,7 @@ function Workspace({ state }: { state: AppState }) {
         ...(running ? [{ name: 'Stop the merge train', icon: 'stop' as const, run: () => { showTrain(); api.stopTrain(train.id).then(() => setError(''), (e: Error) => setError(e.message)); } }] : []),
         ...(train || boarded.length > 0 ? [{ name: 'Show the merge train', icon: 'train' as const, run: showTrain }] : []),
         { name: 'Open a project', icon: 'folder', run: () => setDialog('project') },
+        { name: `Remove ${project.name} from Switchyard`, icon: 'close', run: () => setDialog('remove') },
         ...state.projects.filter((p) => p.id !== project.id).map((p) => ({ name: `Switch to ${p.name}`, icon: 'folder' as const, run: () => choose(p) })),
       ]} />}
     </div>

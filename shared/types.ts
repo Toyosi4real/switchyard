@@ -67,6 +67,8 @@ export type AppEvent = { seq: number } & (
   | { type: 'project'; project: Project }
   | { type: 'settings'; settings: Settings }
   | { type: 'train'; train: Train }
+  /** A project was removed, and with it its tasks and trains. */
+  | { type: 'removed'; projectId: string }
 );
 
 export interface Settings { maxParallel: number }

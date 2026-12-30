@@ -67,6 +67,31 @@ export class Store {
   saveTrain(train: Train): void { this.#append({ type: 'train', train }, { kind: 'train', id: train.id, body: train }); }
   addTask(task: Task): void { this.#append({ type: 'task', task }, { kind: 'task', id: task.id, body: task }); }
 
+  /** Forgets a project with its tasks, their history and its trains. Answers the tasks it had. */
+  removeProject(id: string): Task[] {
+    const tasks = this.tasks().filter((t) => t.projectId === id);
+    const trains = this.trains().filter((t) => t.projectId === id);
+    const record = this.#db.prepare('DELETE FROM records WHERE kind = ? AND id = ?');
+    this.#db.exec('BEGIN IMMEDIATE');
+    let seq: number;
+    const event = { type: 'removed' as const, projectId: id };
+    try {
+      record.run('project', id);
+      for (const train of trains) record.run('train', train.id);
+      for (const task of tasks) {
+        record.run('task', task.id);
+        this.#db.prepare('DELETE FROM events WHERE task_id = ?').run(task.id);
+      }
+      seq = Number(this.#db.prepare('INSERT INTO events (task_id, type, body) VALUES (NULL, ?, ?)').run(event.type, JSON.stringify(event)).lastInsertRowid);
+      this.#db.exec('COMMIT');
+    } catch (error) {
+      this.#db.exec('ROLLBACK');
+      throw error;
+    }
+    this.#bus.emit('event', { ...event, seq } satisfies AppEvent);
+    return tasks;
+  }
+
   /** The only way a task changes. Impossible status changes are a bug, so they throw. */
   update(id: string, patch: Partial<Task>): Task {
     const current = this.task(id);

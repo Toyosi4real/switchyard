@@ -12,6 +12,7 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
 
 export const api = {
   addProject: (path: string, target = '') => request<Project>('/api/projects', { path, target }),
+  removeProject: (id: string) => request(`/api/projects/${id}/remove`, {}),
   addSample: () => request<Project>('/api/sample', {}),
   addTask: (task: NewTask) => request<Task>('/api/tasks', task),
   setParallel: (maxParallel: number) => request('/api/settings', { maxParallel }),
@@ -38,6 +39,10 @@ function reduce(state: AppState | null, message: { snapshot: Snapshot } | { even
     case 'project': return { ...next, projects: upsert(state.projects, event.project) };
     case 'settings': return { ...next, settings: event.settings };
     case 'train': return { ...next, trains: upsert(state.trains, event.train) };
+    case 'removed': {
+      const gone = new Set(state.tasks.filter((t) => t.projectId === event.projectId).map((t) => t.id));
+      return { ...next, projects: state.projects.filter((p) => p.id !== event.projectId), tasks: state.tasks.filter((t) => !gone.has(t.id)), trains: state.trains.filter((t) => t.projectId !== event.projectId), live: state.live.filter((a) => !gone.has(a.taskId)) };
+    }
     case 'activity': return { ...next, live: [...state.live.slice(-2000), { ...event.activity, seq: event.seq }] };
   }
 }

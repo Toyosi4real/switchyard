@@ -119,6 +119,34 @@ export class Engine {
     return project;
   }
 
+  /**
+   * Take a project off the list. The person's folder, and whatever was merged into it, stay exactly
+   * as they are. Work that was never merged goes, along with its copy and its branch.
+   */
+  async removeProject(id: string): Promise<void> {
+    const busy = (): Task[] => this.#store.tasks().filter((t) => t.projectId === id && (t.status === 'queued' || t.status === 'merging' || isActive(t.status)));
+    const refuse = (): void => {
+      if (!this.#store.project(id)) throw new UserError('Unknown project');
+      const at = busy();
+      if (at.length > 0) throw new UserError(`${at.length === 1 ? `"${at[0]!.title}" is` : `${at.length} tasks are`} still at work in this project. Stop ${at.length === 1 ? 'it' : 'them'} or wait, then remove the project.`);
+    };
+    refuse();
+    // A task that was just stopped may still be ending, and it writes its last state when it does.
+    await Promise.allSettled(this.#store.tasks().filter((t) => t.projectId === id).map((t) => this.#running.get(t.id)?.done));
+    refuse();
+    const project = this.#store.project(id)!;
+    const tasks = this.#store.removeProject(id);
+    const repo = await Repo.open(project.path).catch(() => null);
+    for (const task of tasks) {
+      if (task.status === 'merged' || task.status === 'discarded') continue;
+      if (repo) await repo.removeWorktree(task.worktree, task.branch);
+      await fs.rm(task.worktree, { recursive: true, force: true });
+    }
+    // A sample is ours from start to finish. Any other folder belongs to the person and is never touched.
+    const samples = path.join(this.#dataDir, 'samples') + path.sep;
+    if (project.path.startsWith(samples)) await fs.rm(project.path, { recursive: true, force: true });
+  }
+
   async addSample(): Promise<Project> {
     const dir = path.join(this.#dataDir, 'samples', `corner-shop-${Date.now().toString(36)}`);
     await fs.mkdir(dir, { recursive: true });

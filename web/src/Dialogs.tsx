@@ -41,6 +41,20 @@ export function ProjectDialog({ onClose, onAdded }: { onClose(): void; onAdded(p
   );
 }
 
+export function RemoveProjectDialog({ project, tasks, onClose }: { project: Project; tasks: Task[]; onClose(): void }) {
+  const { busy, error, submit } = useSubmit(async () => { await api.removeProject(project.id); onClose(); });
+  const open = tasks.filter((t) => t.status !== 'merged' && t.status !== 'discarded').length;
+  return (
+    <Dialog title={`Remove ${project.name}?`} intro={`It leaves this list, with its tasks and their history. Your folder and everything already merged into ${project.target} stay exactly as they are.`} onClose={onClose}>
+      <form onSubmit={submit}>
+        {open > 0 && <p className="note warn">{open === 1 ? 'One task was' : `${open} tasks were`} never merged. {open === 1 ? 'Its' : 'Their'} work will be deleted for good.</p>}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="row end"><button type="button" onClick={onClose} autoFocus>Cancel</button><button className="danger" disabled={busy}>{busy ? 'Removing...' : 'Remove project'}</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
 export function NewTaskDialog({ project, claude, previous, onClose, onAdded }: { project: Project; claude: boolean; previous?: Task; onClose(): void; onAdded(t: Task): void }) {
   const [form, setForm] = useState({ title: '', prompt: '', model: previous?.model ?? MODELS[0][0], check: previous?.check ?? '', budget: String(previous?.budgetUsd ?? 2) });
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value });
