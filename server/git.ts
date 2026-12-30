@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { copyFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { DiffHunk, DiffStats, FileDiff } from '../shared/types.ts';
 
@@ -9,15 +11,16 @@ interface Output { code: number; stdout: string; stderr: string }
 // Hooks and filesystem monitors are programs named in a repository's config. Work done on
 // behalf of an agent must never start them.
 const SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'commit.gpgSign=false', '-c', 'core.quotePath=false'];
-const IDENTITY = { GIT_AUTHOR_NAME: 'Switchyard', GIT_AUTHOR_EMAIL: 'switchyard@localhost', GIT_COMMITTER_NAME: 'Switchyard', GIT_COMMITTER_EMAIL: 'switchyard@localhost' };
+type Env = Record<string, string>;
+const IDENTITY: Env = { GIT_AUTHOR_NAME: 'Switchyard', GIT_AUTHOR_EMAIL: 'switchyard@localhost', GIT_COMMITTER_NAME: 'Switchyard', GIT_COMMITTER_EMAIL: 'switchyard@localhost' };
 
 /** One at a time per repository: Git reads every worktree's files, and stops with an error if another one is half made. */
 const worktreeQueues = new Map<string, Promise<unknown>>();
 const HALF_MADE = /failed to read .*worktrees.*commondir/;
 
-async function exec(args: string[], cwd: string, identity = false): Promise<Output> {
-  if (args[0] !== 'worktree') return await patient(args, cwd, identity);
-  const turn = (worktreeQueues.get(cwd) ?? Promise.resolve()).then(() => patient(args, cwd, identity));
+async function exec(args: string[], cwd: string, extra: Env = {}): Promise<Output> {
+  if (args[0] !== 'worktree') return await patient(args, cwd, extra);
+  const turn = (worktreeQueues.get(cwd) ?? Promise.resolve()).then(() => patient(args, cwd, extra));
   const settled = turn.catch(() => { /* the caller hears about it */ });
   worktreeQueues.set(cwd, settled);
   void settled.then(() => { if (worktreeQueues.get(cwd) === settled) worktreeQueues.delete(cwd); });
@@ -25,18 +28,18 @@ async function exec(args: string[], cwd: string, identity = false): Promise<Outp
 }
 
 /** Other Git commands, and the user's own, can still meet a half-made worktree. It is ready moments later. */
-async function patient(args: string[], cwd: string, identity: boolean): Promise<Output> {
+async function patient(args: string[], cwd: string, extra: Env): Promise<Output> {
   for (let attempt = 1; ; attempt++) {
-    const output = await start(args, cwd, identity);
+    const output = await start(args, cwd, extra);
     if (output.code === 0 || attempt === 8 || !HALF_MADE.test(output.stderr)) return output;
     await new Promise((resolve) => setTimeout(resolve, 25 * attempt));
   }
 }
 
-async function start(args: string[], cwd: string, identity: boolean): Promise<Output> {
+async function start(args: string[], cwd: string, extra: Env): Promise<Output> {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
   return await new Promise((resolve, reject) => {
-    const child = spawn('git', [...SAFE, ...args], { cwd, env: { ...env, ...(identity ? IDENTITY : {}), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('git', [...SAFE, ...args], { cwd, env: { ...env, ...extra, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     child.stdout.on('data', (d: Buffer) => out.push(d));
@@ -46,8 +49,8 @@ async function start(args: string[], cwd: string, identity: boolean): Promise<Ou
   });
 }
 
-async function git(args: string[], cwd: string, identity = false): Promise<string> {
-  const { code, stdout, stderr } = await exec(args, cwd, identity);
+async function git(args: string[], cwd: string, extra: Env = {}): Promise<string> {
+  const { code, stdout, stderr } = await exec(args, cwd, extra);
   if (code !== 0) throw new GitError((stderr || stdout).trim().slice(0, 600) || `git ${args[0]} failed`);
   return stdout;
 }
@@ -64,7 +67,7 @@ export function gitProblem(version: string | null): string | null {
   return major > 2 || (major === 2 && minor >= 40) ? null : `Switchyard needs Git 2.40 or newer, and this computer has ${found[0]}. Update Git, then start Switchyard again.`;
 }
 
-export const gitVersion = (): Promise<string | null> => start(['--version'], process.cwd(), false).then((o) => (o.code === 0 ? o.stdout.trim() : null), () => null);
+export const gitVersion = (): Promise<string | null> => start(['--version'], process.cwd(), {}).then((o) => (o.code === 0 ? o.stdout.trim() : null), () => null);
 
 /** The user's own repository. */
 export class Repo {
@@ -122,7 +125,7 @@ export class Repo {
   }
 
   async commitTree(tree: string, parents: string[], message: string): Promise<string> {
-    return (await git(['commit-tree', tree, ...parents.flatMap((p) => ['-p', p]), '-m', message], this.path, true)).trim();
+    return (await git(['commit-tree', tree, ...parents.flatMap((p) => ['-p', p]), '-m', message], this.path, IDENTITY)).trim();
   }
 
   async addDetached(dir: string, commit: string): Promise<void> {
@@ -196,7 +199,7 @@ export class Worktree {
   // The paths are explicit because the agent can edit the `.git` file inside its folder, and
   // Git would otherwise follow it to a repository, and a config, of the agent's choosing.
   #args = (args: string[]): string[] => [`--git-dir=${this.#gitDir}`, `--work-tree=${this.path}`, ...args];
-  #run = (...args: string[]): Promise<string> => git(this.#args(args), this.path, true);
+  #run = (...args: string[]): Promise<string> => git(this.#args(args), this.path, IDENTITY);
 
   async head(): Promise<string> { return (await this.#run('rev-parse', 'HEAD')).trim(); }
 
@@ -208,14 +211,32 @@ export class Worktree {
   async commitAll(message: string): Promise<string> {
     await this.#run('add', '--all');
     const clean = (await exec(this.#args(['diff', '--cached', '--quiet']), this.path)).code === 0;
-    const merging = (await exec(this.#args(['rev-parse', '--quiet', '--verify', 'MERGE_HEAD']), this.path)).code === 0;
-    if (!clean || merging) await this.#run('commit', '--quiet', '--allow-empty', '--no-verify', '-m', message);
+    if (!clean || await this.merging()) await this.#run('commit', '--quiet', '--allow-empty', '--no-verify', '-m', message);
     return await this.head();
+  }
+
+  /** The commit being merged into this copy, while that merge is unfinished. */
+  async merging(): Promise<string | null> {
+    const { code, stdout } = await exec(this.#args(['rev-parse', '--quiet', '--verify', 'MERGE_HEAD']), this.path);
+    return code === 0 ? stdout.trim() : null;
+  }
+
+  /** The files as they are at this moment, as a tree. The agent may be at work in them, so nothing it or a later commit relies on is touched. */
+  async snapshot(leaveOut: string[] = []): Promise<string> {
+    const index = path.join(this.#gitDir, `snapshot-${randomUUID()}`);
+    try {
+      await copyFile(path.join(this.#gitDir, 'index'), index);
+      await git(this.#args(['add', '--all', '--', '.', ...leaveOut.map((p) => `:(top,exclude,literal)${p}`)]), this.path, { GIT_INDEX_FILE: index });
+      return (await git(this.#args(['write-tree']), this.path, { GIT_INDEX_FILE: index })).trim();
+    } finally {
+      await rm(index, { force: true });
+      await rm(`${index}.lock`, { force: true });
+    }
   }
 
   /** Bring the target branch in, leaving conflict markers in the files for the agent to resolve. */
   async startMerge(commit: string): Promise<string[]> {
-    const { code, stderr } = await exec(this.#args(['merge', '--no-ff', '--no-commit', '--quiet', commit]), this.path, true);
+    const { code, stderr } = await exec(this.#args(['merge', '--no-ff', '--no-commit', '--quiet', commit]), this.path, IDENTITY);
     const files = (await this.#run('diff', '--name-only', '--diff-filter=U', '-z')).split('\0').filter(Boolean);
     if (code !== 0 && files.length === 0) throw new GitError(stderr.trim() || 'The merge could not be started');
     return files;

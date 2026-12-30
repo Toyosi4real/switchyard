@@ -235,8 +235,7 @@ export class Engine {
       const exists = await fs.access(task.worktree).then(() => true, () => false);
       const tree = exists ? await repo.worktree(task.worktree) : await repo.addWorktree(task.worktree, task.branch, await repo.resolve(`refs/heads/${project.target}`));
       // A crash during a check leaves the lent packages linked into the copy, where the next commit would pick the link up.
-      const link = path.join(task.worktree, 'node_modules');
-      if (await fs.readlink(link).catch(() => null) === path.join(project.path, 'node_modules')) await fs.unlink(link);
+      if (await this.#hasLentPackages(task, project)) await fs.unlink(path.join(task.worktree, 'node_modules'));
       if (stopped()) return;
 
       // Stopped or closed during the check, with the agent's work already committed: paying for another run would change nothing.
@@ -483,11 +482,27 @@ export class Engine {
 
   async diff(id: string): Promise<FileDiff[]> {
     const task = this.#store.task(id);
-    if (!task?.head) return [];
+    if (!task) return [];
+    if (['running', 'failed', 'interrupted', 'cancelled'].includes(task.status)) return await this.#unfinished(task);
+    if (!task.head) return [];
     const { project, repo } = await this.#open(task);
     if (task.status === 'merged') return await repo.diff(`${task.mergeCommit}^1`, task.mergeCommit);
     if (task.status === 'discarded') return [];
     return await repo.diff(await repo.mergeBase(`refs/heads/${project.target}`, task.head), task.head);
+  }
+
+  /** What an agent has changed so far, or had changed when it stopped. None of it is committed yet. */
+  async #unfinished(task: Task): Promise<FileDiff[]> {
+    if (!await fs.access(task.worktree).then(() => true, () => false)) return [];
+    const { project, repo } = await this.#open(task);
+    const tree = await repo.worktree(task.worktree);
+    // While work is being combined with the branch, only what differs from the branch is this task's own.
+    const base = await tree.merging() ?? await repo.mergeBase(`refs/heads/${project.target}`, await tree.head());
+    return await repo.diff(base, await tree.snapshot(await this.#hasLentPackages(task, project) ? ['node_modules'] : []));
+  }
+
+  async #hasLentPackages(task: Task, project: Project): Promise<boolean> {
+    return await fs.readlink(path.join(task.worktree, 'node_modules')).catch(() => null) === path.join(project.path, 'node_modules');
   }
 
   /** Which finished tasks could not both be merged. Asking also brings the marks on conflicting work up to date. */

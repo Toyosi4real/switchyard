@@ -224,6 +224,52 @@ test('the demo agent makes its prepared revision once, and says so when it has n
   assert.match(last(discounts!.id), /nothing changed/);
 });
 
+test('unfinished work can be looked at without disturbing it', async (t) => {
+  const { repo, engine, store, add, until, started } = await setup(t);
+  let go = (): void => {};
+  const wait = () => new Promise<void>((resolve) => { go = resolve; });
+  const task = add(async (c) => {
+    if (c.resume) return void await write('b.txt', 'sea\n')(c);
+    await write('a.txt', 'one\nTWO\nthree\n')(c);
+    await write('new.txt', 'hello\n')(c);
+    c.report({ kind: 'tool', tool: 'Write', text: '', file: 'new.txt' });
+    await Promise.race([wait(), hang(c)]);
+  });
+  const paths = async (): Promise<string[]> => (await engine.diff(task.id)).map((f) => `${f.change} ${f.path} +${f.additions} -${f.deletions}`);
+  await started(task.id);
+  while (store.activity(task.id).length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+  const status = (): string => git(store.task(task.id)!.worktree, 'status', '--porcelain');
+  const before = status();
+  assert.deepEqual(await paths(), ['modified a.txt +1 -1', 'added new.txt +1 -0'], 'while it works');
+  assert.equal(status(), before, 'the copy and its index are as they were');
+  await engine.act(task.id, 'cancel');
+  // As after a crash during a check: the link belongs to us, not to the work.
+  await fs.mkdir(path.join(repo, 'node_modules'));
+  await fs.symlink(path.join(repo, 'node_modules'), path.join(task.worktree, 'node_modules'));
+  assert.deepEqual(await paths(), ['modified a.txt +1 -1', 'added new.txt +1 -0'], 'and after it was stopped');
+  await until(task.id, 'cancelled');
+  await engine.act(task.id, 'retry');
+  await until(task.id, 'review');
+  assert.deepEqual(await paths(), ['modified a.txt +1 -1', 'modified b.txt +1 -1', 'added new.txt +1 -0']);
+  const queued = add(async () => { throw new Error('broken'); });
+  assert.deepEqual(await engine.diff(queued.id), []);
+  await until(queued.id, 'failed');
+  assert.deepEqual(await engine.diff(queued.id), []);
+});
+
+test('while conflicts are being resolved, only the change itself is shown', async (t) => {
+  const { engine, add, until, started } = await setup(t);
+  const a = add(write('a.txt', 'one\nA\nthree\n'));
+  const b = add(async (c) => { if (c.resume) await hang(c); else await write('a.txt', 'one\nB\nthree\n')(c); });
+  const c = add(write('b.txt', 'sea\n'));
+  for (const x of [a, b, c]) await until(x.id, 'review');
+  await engine.act(c.id, 'approve');
+  await engine.act(a.id, 'approve');
+  await engine.act(b.id, 'resolve');
+  await started(b.id, 2);
+  assert.deepEqual((await engine.diff(b.id)).map((f) => f.path), ['a.txt'], 'and not b.txt, which another task changed');
+});
+
 test('leftover conflict markers are caught', async (t) => {
   const { engine, add, until } = await setup(t);
   const a = add(write('a.txt', 'one\nA\nthree\n'));

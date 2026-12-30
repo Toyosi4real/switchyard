@@ -167,3 +167,26 @@ test('a page left open through thousands of steps still shows all of them', opti
   await page.until(`${shown}.length === ${total + 1}`);
   assert.deepEqual(page.errors, []);
 });
+
+test('changes can be watched while the agent makes them', options, async (t) => {
+  const s = await setup(t);
+  let step = async (_: string): Promise<void> => {};
+  const task = s.add(async (c) => {
+    // The step is announced first and made afterwards, as a real agent does.
+    step = async (text) => { c.report({ kind: 'tool', tool: 'Edit', file: 'a.txt', text: '' }); await new Promise((resolve) => setTimeout(resolve, 200)); await write('a.txt', text)(c); };
+    await hang(c);
+  });
+  await s.started(task.id);
+  const page = await openPage(t, s, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
+  await page.click('Changes');
+  await page.see('They appear here as the agent makes them');
+  await step('one\nsecond\nthree\n');
+  await page.see('second');
+  assert.equal(await page.run(`document.querySelectorAll('button.num').length`), 0, 'lines that may still change take no comments');
+  await step('one\nsecond\nthird\n');
+  await page.see('third');
+  await page.click('Stop');
+  await page.see('what the agent had done when it stopped');
+  await page.see('third');
+  assert.deepEqual(page.errors, []);
+});

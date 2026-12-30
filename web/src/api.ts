@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import type { Action, AppEvent, Clash, FileDiff, LoggedActivity, NewTask, Project, Snapshot, Task, Train } from '../../shared/types.ts';
 
 async function request<T>(url: string, body?: unknown): Promise<T> {
@@ -94,6 +94,17 @@ export function useLoaded<T>(key: string, load: () => Promise<T>): { data: T | n
     return () => { current = false; };
   }, [key]); // eslint-disable-line -- `key` stands for everything `load` depends on
   return result.key === key ? result : { data: null, error: null };
+}
+
+/** Follows a value that can change many times a second, at most once every `ms`, and never sooner than that after a change. */
+export function useSlowly<T>(value: T, ms: number): T {
+  const [slow, setSlow] = useState(value);
+  const latest = useRef(value);
+  latest.current = value;
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => { if (value !== slow) timer.current ??= setTimeout(() => { timer.current = undefined; setSlow(latest.current); }, ms); }, [value, slow, ms]);
+  useEffect(() => () => { clearTimeout(timer.current); timer.current = undefined; }, []);
+  return slow;
 }
 
 /**

@@ -7,7 +7,7 @@ Run several coding agents on one repository at once, watch them work, and merge 
 Each task gets its own agent, branch and working copy. When an agent finishes, Switchyard runs your check command and shows you the diff. You can comment on lines and send them back, merge, or discard.
 
 - **The whole yard at a glance.** Every task is a track that leaves your branch and joins it again once merged.
-- **Live progress.** See each file an agent reads and edits as it happens.
+- **Live progress.** See each file an agent reads and edits as it happens, and its changes so far, also when it stopped halfway.
 - **Clashes are predicted.** Finished tasks that cannot both be merged are marked before you merge either one, and so is work that no longer fits your branch.
 - **The merged result is checked, not just the branch.** Two changes can each pass alone and fail together, so Switchyard tests the combination before your branch moves.
 - **A merge train for everything you approve.** Approve several finished tasks and send them off with one button. They are checked together, the one that breaks the combination is found and left behind with the failing output, and the rest carry on.

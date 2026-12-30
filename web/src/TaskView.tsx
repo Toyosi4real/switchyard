@@ -109,7 +109,7 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
         </div>
       </header>
       <div className="panel" id="panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
-        {tab === 'changes' && <Changes task={task} comments={comments} onComments={canDo('revise', task.status) ? setComments : null} />}
+        {tab === 'changes' && <Changes task={task} step={live.findLast((a) => a.taskId === task.id)?.seq ?? 0} comments={comments} onComments={canDo('revise', task.status) ? setComments : null} />}
         {tab === 'activity' && <ActivityLog task={task} live={live} dropped={dropped} />}
         {tab === 'check' && <CheckOutput task={task} sandboxed={sandboxed} />}
       </div>

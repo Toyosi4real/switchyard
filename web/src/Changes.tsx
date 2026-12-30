@@ -1,20 +1,28 @@
 import { useRef, useState } from 'react';
 import type { DiffLine, FileDiff, Task } from '../../shared/types.ts';
-import { api, useLoaded } from './api.ts';
+import { api, useLoaded, useSlowly } from './api.ts';
 import { Code } from './highlight.tsx';
 import { Delta, Icon } from './parts.tsx';
 
 export interface Comment { file: string; line: number; side: 'old' | 'new'; quote: string; text: string }
 
-export function Changes({ task, comments, onComments }: { task: Task; comments: Comment[]; onComments: ((c: Comment[]) => void) | null }) {
-  const { data: files, error } = useLoaded(`${task.id}:${task.head}:${task.status === 'merged' ? task.mergeCommit : task.status === 'discarded'}`, () => api.diff(task.id));
-  if (error) return <p className="error">{error}</p>;
+export function Changes({ task, step, comments, onComments }: { task: Task; /** The latest thing its agent did. */ step: number; comments: Comment[]; onComments: ((c: Comment[]) => void) | null }) {
+  const unfinished = task.status === 'running' || task.status === 'failed' || task.status === 'interrupted' || task.status === 'cancelled';
+  // An agent says what it is about to do, so its files are read a moment after each step rather than at once.
+  const moment = useSlowly(step, 1000);
+  const { data, error } = useLoaded(`${task.id}:${task.head}:${unfinished ? `${task.status}:${moment}` : task.status === 'merged' ? task.mergeCommit : task.status === 'discarded'}`, () => api.diff(task.id));
+  // What was there stays while a newer version is fetched, or the page would jump with every step.
+  const held = useRef(data);
+  if (data) held.current = data;
+  const files = held.current;
+  if (error && !(files && unfinished)) return <p className="error pad">{error}</p>;
   if (!files) return <p className="quiet pad">Loading changes</p>;
-  if (files.length === 0) return <p className="quiet pad">{task.status === 'discarded' ? 'This work was discarded.' : task.status === 'failed' && task.head ? 'The agent finished without changing any files.' : 'No changes yet. They appear here when the agent finishes.'}</p>;
+  if (files.length === 0) return <p className="quiet pad">{task.status === 'discarded' ? 'This work was discarded.' : task.status === 'failed' && task.head ? 'The agent finished without changing any files.' : task.status === 'running' ? 'No changes yet. They appear here as the agent makes them.' : unfinished ? 'The agent had not changed any files when it stopped.' : 'No changes yet. They appear here once an agent starts.'}</p>;
   return (
     <div className="changes">
       {files.length > 1 && <nav aria-label="Changed files">{files.map((f, i) => { const cut = f.path.lastIndexOf('/') + 1; return <button key={f.path} onClick={() => document.getElementById(`file-${i}`)?.scrollIntoView({ block: 'start' })}><span className="title">{f.path.slice(cut)}<small>{f.path.slice(0, cut)}</small></span><Delta stats={f} /></button>; })}</nav>}
       <div className="files">
+        {unfinished && <p className="note" role="note">{task.status === 'running' ? 'This is the work so far. You can comment on it once the agent has finished.' : 'This is what the agent had done when it stopped. It is unfinished and was never checked.'}</p>}
         {files.map((f, i) => <File key={f.path} id={`file-${i}`} file={f} comments={comments} onComments={onComments} />)}
         {/* Only so many files are sent to the page. Saying nothing would make a larger change look fully reviewed. */}
         {task.stats && task.stats.files > files.length && <p className="note warn" role="note">Only the first {files.length} of {task.stats.files} changed files are shown here. To see the rest, run <code>git diff {task.status === 'merged' ? `${task.mergeCommit.slice(0, 10)}^1 ${task.mergeCommit.slice(0, 10)}` : `...${task.branch}`}</code> in your folder.</p>}
