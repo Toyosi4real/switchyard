@@ -193,3 +193,25 @@ test('changes can be watched while the agent makes them', options, async (t) => 
   await page.see('third');
   assert.deepEqual(page.errors, []);
 });
+
+test('a half-written task is still there after its dialog was closed, until it is sent', options, async (t) => {
+  const s = await setup(t);
+  const page = await openPage(t, s);
+  const values = `[...document.querySelectorAll('dialog input[required]:not([type]), dialog textarea')].map((x) => x.value).join('|')`;
+  await page.click('New task');
+  await page.until(`document.activeElement.maxLength === 120`);
+  await page.type('Fix the login');
+  await page.run(`document.querySelector('dialog textarea').focus()`);
+  await page.type('It loops for ever');
+  await page.press('Escape');
+  await page.until(`!document.querySelector('dialog')`);
+  await page.click('New task');
+  await page.until(`${values} === 'Fix the login|It loops for ever'`);
+  s.agent.behaviour['claude-opus-5-6'] = hang;
+  await page.click('Start task');
+  await page.until(`!document.querySelector('dialog')`);
+  assert.deepEqual(s.store.tasks().map((x) => [x.title, x.prompt]), [['Fix the login', 'It loops for ever']]);
+  await page.click('New task');
+  await page.until(`${values} === '|'`);
+  assert.deepEqual(page.errors, []);
+});

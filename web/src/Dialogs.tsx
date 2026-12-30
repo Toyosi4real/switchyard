@@ -73,10 +73,14 @@ export function RemoveProjectDialog({ project, tasks, onClose }: { project: Proj
   );
 }
 
+interface TaskForm { title: string; prompt: string; model: string; check: string; budget: string }
+/** What was typed for a project's next task and not sent. Escape closes the dialog, and long instructions are too easily lost to it. */
+const unsent = new Map<string, TaskForm>();
+
 export function NewTaskDialog({ project, claude, previous, onClose, onAdded }: { project: Project; claude: boolean; previous?: Task; onClose(): void; onAdded(t: Task): void }) {
-  const [form, setForm] = useState({ title: '', prompt: '', model: previous?.model ?? MODELS[0][0], check: previous?.check ?? '', budget: String(previous?.budgetUsd ?? 2) });
-  const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value });
-  const { busy, error, submit } = useSubmit(async () => onAdded(await api.addTask({ projectId: project.id, title: form.title, prompt: form.prompt, agent: 'claude', model: form.model, check: form.check, budgetUsd: Number(form.budget) })));
+  const [form, setForm] = useState<TaskForm>(() => unsent.get(project.id) ?? { title: '', prompt: '', model: previous?.model ?? MODELS[0][0], check: previous?.check ?? '', budget: String(previous?.budgetUsd ?? 2) });
+  const set = (key: keyof typeof form) => (e: { target: { value: string } }) => { const next = { ...form, [key]: e.target.value }; setForm(next); unsent.set(project.id, next); };
+  const { busy, error, submit } = useSubmit(async () => { const task = await api.addTask({ projectId: project.id, title: form.title, prompt: form.prompt, agent: 'claude', model: form.model, check: form.check, budgetUsd: Number(form.budget) }); unsent.delete(project.id); onAdded(task); });
   return (
     <Dialog title="New task" intro={`An agent starts on it in its own copy of ${project.name}.`} onClose={onClose}>
       <form onSubmit={submit} onKeyDown={sendWithEnter}>
