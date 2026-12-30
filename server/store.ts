@@ -86,10 +86,32 @@ export class Store {
       .map((r) => ({ ...(JSON.parse(r.body as string) as { activity: Activity }).activity, seq: Number(r.seq) }));
   }
 
-  lastSeq(): number { return Number(this.#db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM events').get()!.n); }
+  lastSeq(): number { return Math.max(this.#floor(), Number(this.#db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM events').get()!.n)); }
 
-  /** False when `seq` is not a place in this log, as after the data folder was replaced while a browser stayed open. */
-  canReplay(seq: number): boolean { return seq <= this.lastSeq(); }
+  /** State events up to here were cleared away, so nothing can be replayed from before it. */
+  #floor = (): number => this.#one<number>('meta', 'floor') ?? 0;
+
+  /**
+   * Every change to a task is logged whole, check output included, only so that an open page can catch
+   * up after a dropped connection. Past the last few hundred that is dead weight, and it is most of the
+   * file. What agents did is kept for good: that is the history shown on each task.
+   */
+  compact(keep = 500): void {
+    const floor = this.lastSeq() - keep;
+    if (floor <= this.#floor()) return;
+    this.#db.exec('BEGIN IMMEDIATE');
+    try {
+      this.#db.prepare("DELETE FROM events WHERE type != 'activity' AND seq <= ?").run(floor);
+      this.#db.prepare('INSERT INTO records VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET body = excluded.body').run('meta', 'floor', JSON.stringify(floor));
+      this.#db.exec('COMMIT');
+    } catch (error) {
+      this.#db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  /** False when `seq` is not a place in this log, as after the data folder was replaced while a browser stayed open, or is too far back to catch up from. */
+  canReplay(seq: number): boolean { return seq >= this.#floor() && seq <= this.lastSeq(); }
 
   /** Replays everything after `seq`, then follows live events with no gap and no repeats. */
   subscribe(seq: number, listener: (event: AppEvent) => void): () => void {

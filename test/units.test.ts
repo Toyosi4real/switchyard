@@ -77,6 +77,37 @@ test('events replay without gaps or repeats, even when more arrive meanwhile', a
   for (const [id, task] of latest) assert.deepEqual(task, store.task(id));
 });
 
+test('old state changes are cleared from the log, while history and the latest changes stay', async (t) => {
+  const { root, store, add, until } = await setup(t);
+  const task = add(write('a.txt', 'x\n'), { check: 'echo a long report' });
+  await until(task.id, 'review');
+  for (let i = 0; i < 40; i++) store.update(task.id, { note: `note ${i}` });
+  const last = store.lastSeq();
+  const history = store.activity(task.id);
+  const count = (): number => { let n = 0; store.subscribe(0, () => n++)(); return n; };
+  const before = count();
+
+  store.compact(10);
+  assert.equal(count(), history.length + 10, `${before} events before`);
+  assert.equal(store.lastSeq(), last);
+  assert.deepEqual(store.activity(task.id), history, 'what the agent did is history, and is kept');
+  assert.equal(store.task(task.id)!.note, 'note 39', 'the state itself is untouched');
+  assert.equal(store.canReplay(last - 10), true);
+  assert.equal(store.canReplay(last - 11), false, 'a page that far behind has to load everything again');
+  const seen: number[] = [];
+  store.subscribe(last - 10, (e) => seen.push(e.seq))();
+  assert.deepEqual(seen, Array.from({ length: 10 }, (_, i) => last - 9 + i), 'from the oldest place still allowed, nothing is missing');
+
+  store.compact(10_000);
+  assert.equal(store.canReplay(last - 10), true, 'keeping more later does not pretend the cleared part is back');
+  assert.equal(store.canReplay(last - 11), false);
+  const reopened = new Store(path.join(root, 'data/db.sqlite'));
+  assert.equal(reopened.canReplay(last - 11), false, 'and a restart remembers');
+  reopened.close();
+  store.update(task.id, { note: 'next' });
+  assert.equal(store.lastSeq(), last + 1);
+});
+
 test('impossible status changes are refused', async (t) => {
   const { store, add, until } = await setup(t);
   const task = add(hang);

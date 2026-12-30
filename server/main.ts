@@ -25,6 +25,7 @@ if (problem) {
 fs.mkdirSync(path.join(dataDir, 'worktrees'), { recursive: true, mode: 0o700 });
 
 const store = new Store(path.join(dataDir, 'switchyard.sqlite'));
+store.compact();
 const engine = new Engine({ store, dataDir: fs.realpathSync(dataDir), agents: { claude: new ClaudeAgent(), demo: new DemoAgent() } });
 const server = createServer({ store, engine, staticDir: path.join(root, 'dist'), claudeVersion: await claudeVersion() });
 
