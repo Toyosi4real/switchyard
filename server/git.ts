@@ -177,17 +177,31 @@ export class Repo {
   }
 
   async diff(from: string, to: string): Promise<FileDiff[]> {
-    const kinds = new Map<string, string>();
-    const names = (await git(['diff', '--name-status', '--no-renames', '--no-ext-diff', '-z', from, to, '--'], this.path)).split('\0');
-    for (let i = 0; i + 1 < names.length; i += 2) kinds.set(names[i + 1]!, names[i]!);
+    const kinds = new Map<string, { letter: string; mode?: string }>();
+    // Each entry is ":old-mode new-mode old-hash new-hash letter", followed by the path.
+    const raw = (await git(['diff', '--raw', '--no-renames', '--no-ext-diff', '-z', from, to, '--'], this.path)).split('\0');
+    for (let i = 0; i + 1 < raw.length; i += 2) {
+      const [before, after, , , letter] = raw[i]!.slice(1).split(' ');
+      const mode = describeMode(before!, after!);
+      kinds.set(raw[i + 1]!, { letter: letter!, ...(mode ? { mode } : {}) });
+    }
     const files: FileDiff[] = [];
     for (const f of (await this.#numstat(from, to)).slice(0, 200)) {
       const tooLarge = f.additions + f.deletions > 3000;
       const patch = f.binary || tooLarge ? '' : await git(['diff', '--no-color', '--no-renames', '--no-ext-diff', '--no-textconv', '-U3', from, to, '--', `:(literal)${f.path}`], this.path);
-      files.push({ ...f, tooLarge, change: ({ A: 'added', D: 'deleted' } as const)[kinds.get(f.path) as 'A' | 'D'] ?? 'modified', hunks: parseHunks(patch) });
+      const { letter, mode } = kinds.get(f.path) ?? {};
+      files.push({ ...f, tooLarge, ...(mode ? { mode } : {}), change: ({ A: 'added', D: 'deleted' } as const)[letter as 'A' | 'D'] ?? 'modified', hunks: parseHunks(patch) });
     }
     return files;
   }
+}
+
+function describeMode(before: string, after: string): string | undefined {
+  if (before === after || after === '000000') return undefined;
+  if (after === '100755') return 'executable';
+  if (after === '120000') return 'symbolic link';
+  if (after === '160000') return 'submodule';
+  return before === '100755' ? 'no longer executable' : undefined;
 }
 
 /** An agent's private working copy. */
@@ -259,6 +273,7 @@ export function parseHunks(patch: string): DiffHunk[] {
     }
     const hunk = hunks.at(-1);
     if (!hunk) continue; // file headers
+    if (line[0] === '\\') hunk.lines.at(-1)!.unended = true;
     const text = line.slice(1);
     if (line[0] === '+') hunk.lines.push({ kind: 'add', text, oldLine: null, newLine: newLine++ });
     else if (line[0] === '-') hunk.lines.push({ kind: 'del', text, oldLine: oldLine++, newLine: null });

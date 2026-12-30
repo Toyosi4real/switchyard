@@ -96,9 +96,9 @@ export interface Snapshot {
 }
 
 export type LineKind = 'same' | 'add' | 'del';
-export interface DiffLine { kind: LineKind; text: string; oldLine: number | null; newLine: number | null }
+export interface DiffLine { kind: LineKind; text: string; oldLine: number | null; newLine: number | null; /** The file ends right here, without the usual line break. */ unended?: true }
 export interface DiffHunk { header: string; lines: DiffLine[] }
-export interface FileDiff { path: string; change: 'added' | 'deleted' | 'modified'; binary: boolean; additions: number; deletions: number; hunks: DiffHunk[]; tooLarge: boolean }
+export interface FileDiff { path: string; change: 'added' | 'deleted' | 'modified'; binary: boolean; additions: number; deletions: number; hunks: DiffHunk[]; tooLarge: boolean; /** What is special about the kind of file it became, which no line of the diff would show. */ mode?: string }
 
 /** Two unmerged tasks that cannot both be merged as they are. */
 export interface Clash { a: string; b: string; files: string[] }

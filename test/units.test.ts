@@ -19,8 +19,27 @@ test('parses diffs, including lines that look like headers', () => {
   assert.equal(h!.header, 'fn()');
   assert.deepEqual(h!.lines, [
     { kind: 'same', text: 'same', oldLine: 3, newLine: 3 }, { kind: 'del', text: '-- old', oldLine: 4, newLine: null },
-    { kind: 'add', text: '++ new', oldLine: null, newLine: 4 }, { kind: 'same', text: 'end', oldLine: 5, newLine: 5 },
+    { kind: 'add', text: '++ new', oldLine: null, newLine: 4 }, { kind: 'same', text: 'end', oldLine: 5, newLine: 5, unended: true },
   ]);
+});
+
+test('a diff shows what no line of it can: how a file ends, and that it became a program or a link', async (t) => {
+  const { repo, engine, add, until } = await setup(t);
+  await fs.writeFile(path.join(repo, 'run.sh'), 'echo hi\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'script');
+  const task = add(async (c) => {
+    const at = (name: string): string => path.join(c.task.worktree, name);
+    await fs.writeFile(at('a.txt'), 'one\ntwo\nthree');
+    await fs.chmod(at('run.sh'), 0o755);
+    await fs.symlink('/etc/hosts', at('link'));
+    await fs.writeFile(at('empty'), '');
+  });
+  await until(task.id, 'review');
+  const files = Object.fromEntries((await engine.diff(task.id)).map((f) => [f.path, f]));
+  assert.deepEqual(files['a.txt']!.hunks[0]!.lines.slice(-2), [{ kind: 'del', text: 'three', oldLine: 3, newLine: null }, { kind: 'add', text: 'three', oldLine: null, newLine: 3, unended: true }]);
+  assert.deepEqual([files['a.txt']!.mode, files['run.sh']!.mode, files.link!.mode, files.empty!.mode], [undefined, 'executable', 'symbolic link', undefined]);
+  assert.deepEqual([files['run.sh']!.change, files['run.sh']!.hunks, files.link!.change], ['modified', [], 'added']);
 });
 
 test('says so at the start when Git is missing or too old to merge without touching files', async () => {

@@ -22,7 +22,7 @@ export function Changes({ task, step, comments, onComments }: { task: Task; /** 
     <div className="changes">
       {files.length > 1 && <nav aria-label="Changed files">{files.map((f, i) => { const cut = f.path.lastIndexOf('/') + 1; return <button key={f.path} onClick={() => document.getElementById(`file-${i}`)?.scrollIntoView({ block: 'start' })}><span className="title">{f.path.slice(cut)}<small>{f.path.slice(0, cut)}</small></span><Delta stats={f} /></button>; })}</nav>}
       <div className="files">
-        {unfinished && <p className="note" role="note">{task.status === 'running' ? 'This is the work so far. You can comment on it once the agent has finished.' : 'This is what the agent had done when it stopped. It is unfinished and was never checked.'}</p>}
+        {unfinished && <p className="note" role="note">{task.status === 'running' ? 'This is the work so far. You can comment on it once the agent has finished.' : 'This is what the agent had done when it stopped. It may be unfinished, and no check has passed on it.'}</p>}
         {files.map((f, i) => <File key={f.path} id={`file-${i}`} file={f} comments={comments} onComments={onComments} />)}
         {/* Only so many files are sent to the page. Saying nothing would make a larger change look fully reviewed. */}
         {task.stats && task.stats.files > files.length && <p className="note warn" role="note">Only the first {files.length} of {task.stats.files} changed files are shown here. To see the rest, run <code>git diff {task.status === 'merged' ? `${task.mergeCommit.slice(0, 10)}^1 ${task.mergeCommit.slice(0, 10)}` : `...${task.branch}`}</code> in your folder.</p>}
@@ -48,8 +48,9 @@ function File({ id, file, comments, onComments }: { id: string; file: FileDiff; 
   };
   return (
     <details className="file" id={id} open>
-      <summary><Icon name="chevron" /><span className="path">{file.path}</span>{file.change !== 'modified' && <span className={`tag ${file.change}`}>{file.change}</span>}<Delta stats={file} /></summary>
+      <summary><Icon name="chevron" /><span className="path">{file.path}</span>{file.change !== 'modified' && <span className={`tag ${file.change}`}>{file.change}</span>}{file.mode && <span className="tag mode">{file.mode}</span>}<Delta stats={file} /></summary>
       {file.binary && <p className="quiet pad">Binary file, not shown.</p>}
+      {!file.binary && !file.tooLarge && file.hunks.length === 0 && <p className="quiet pad">{file.mode && file.change === 'modified' ? `Its text is the same. The file is now ${file.mode === 'executable' ? 'marked as a program that can be run' : file.mode}.` : file.change === 'deleted' ? 'This file was empty.' : 'This file is empty.'}</p>}
       {file.tooLarge && <p className="quiet pad">This change is too long to show here.</p>}
       <div className="code">
         {file.hunks.map((hunk, i) => (
@@ -65,7 +66,7 @@ function File({ id, file, comments, onComments }: { id: string; file: FileDiff; 
                       ? <button className="num" aria-label={`Comment on ${l.newLine === null ? 'removed ' : ''}line ${l.newLine ?? l.oldLine}`} onClick={(e) => { opener.current = e.currentTarget; setWriting(key); setText(''); }}>{l.newLine ?? l.oldLine}</button>
                       : <span className="num">{l.newLine ?? l.oldLine}</span>}
                     <span className="sign" aria-hidden="true">{{ add: '+', del: '−', same: ' ' }[l.kind]}</span>
-                    <Code text={l.text} path={file.path} />
+                    <Code text={l.text} path={file.path} />{l.unended && file.mode !== 'symbolic link' && <span className="unended">No line break at the end</span>}
                   </div>
                   {mine.map((c, n) => <p key={n} className="comment">{c.text} <button className="link" onClick={() => onComments?.(comments.filter((x) => x !== c))}>Remove</button></p>)}
                   {writing === key && (

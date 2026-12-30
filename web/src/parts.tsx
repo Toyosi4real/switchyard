@@ -66,7 +66,7 @@ export const Mark = () => (
 export function Delta({ stats }: { stats: { additions: number; deletions: number } }) {
   const total = stats.additions + stats.deletions || 1;
   const green = Math.round((stats.additions / total) * 5);
-  return <span className="delta"><ins>+{stats.additions}</ins> <del>−{stats.deletions}</del><span aria-hidden="true">{[0, 1, 2, 3, 4].map((i) => <i key={i} className={i < green ? 'add' : 'del'} />)}</span></span>;
+  return <span className="delta"><ins>+{stats.additions}</ins> <del>−{stats.deletions}</del><span aria-hidden="true">{[0, 1, 2, 3, 4].map((i) => <i key={i} className={stats.additions + stats.deletions === 0 ? '' : i < green ? 'add' : 'del'} />)}</span></span>;
 }
 
 /** Enter in a box of several lines starts a new line, so sending needs a key of its own. */
