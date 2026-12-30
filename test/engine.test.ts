@@ -204,6 +204,25 @@ test('work that no longer fits the branch is marked before anyone tries to merge
   assert.match(store.task(c.id)!.note, /^This conflicts with main in b\.txt/);
 });
 
+test('the demo agent makes its prepared revision once, and says so when it has nothing more to change', async (t) => {
+  const { DemoAgent } = await import('../server/agents/demo.ts');
+  const { store, dataDir, until } = await setup(t);
+  const demo = new DemoAgent(0);
+  const engine = new Engine({ store, dataDir, agents: { claude: demo, demo } });
+  t.after(() => engine.shutdown());
+  const project = await engine.addSample();
+  const [quantities, discounts] = store.tasks().filter((x) => x.projectId === project.id);
+  for (const x of store.tasks()) await until(x.id, 'review');
+  const last = (id: string): string => store.activity(id).findLast((a) => a.kind === 'say')!.text;
+  const revise = async (id: string): Promise<string> => { await engine.act(id, 'revise', 'Say more in the README'); return (await until(id, 'review')).head; };
+  const once = await revise(quantities!.id);
+  assert.match(last(quantities!.id), /take another look/);
+  assert.equal(await revise(quantities!.id), once, 'the same line is not added again');
+  assert.match(last(quantities!.id), /nothing changed/);
+  assert.equal(await revise(discounts!.id), discounts && store.task(discounts.id)!.head);
+  assert.match(last(discounts!.id), /nothing changed/);
+});
+
 test('leftover conflict markers are caught', async (t) => {
   const { engine, add, until } = await setup(t);
   const a = add(write('a.txt', 'one\nA\nthree\n'));

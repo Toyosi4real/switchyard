@@ -15,19 +15,23 @@ export class DemoAgent implements Agent {
     try {
       if (task.resolving.length > 0) return await this.#resolve(task.worktree, task.resolving, report, signal);
       report({ kind: 'say', text: resume ? `Demo agent: noted "${prompt.slice(0, 120)}".` : script.plan });
+      let changed = 0;
       for (const edit of resume ? script.revision ?? [] : script.edits) {
         const file = path.join(task.worktree, edit.file);
         await sleep(700 * this.#pace, undefined, { signal });
         report({ kind: 'tool', tool: 'Read', file: edit.file, text: '' });
         await sleep(1100 * this.#pace, undefined, { signal });
         const before = await fs.readFile(file, 'utf8').catch(() => '');
+        // The one prepared revision was made by an earlier request, or by the one before a restart.
+        if (resume && before.includes(edit.replace)) continue;
         if (edit.find && !before.includes(edit.find)) { report({ kind: 'error', text: `Could not find the text to change in ${edit.file}` }); continue; }
         await fs.mkdir(path.dirname(file), { recursive: true });
         await fs.writeFile(file, edit.find ? before.replace(edit.find, () => edit.replace) : edit.replace);
+        changed++;
         report({ kind: 'tool', tool: edit.find ? 'Edit' : 'Write', file: edit.file, text: '' });
       }
       await sleep(600 * this.#pace, undefined, { signal });
-      report({ kind: 'say', text: resume ? 'Done. Please take another look.' : script.summary });
+      report({ kind: 'say', text: resume ? (changed ? 'Done. Please take another look.' : 'I only play back prepared edits and have none left for this task, so nothing changed. A real agent would work on your request.') : script.summary });
       return { ok: true, costUsd: 0 };
     } catch (error) {
       if (signal.aborted) return { ok: false, costUsd: 0, error: 'Stopped' };
