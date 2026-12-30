@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { Project, Task } from '../../shared/types.ts';
 import { api } from './api.ts';
-import { Dialog } from './parts.tsx';
+import { Dialog, SEND_KEYS, sendWithEnter } from './parts.tsx';
 
 const MODELS = [
   ['claude-opus-5-6', 'Opus 5.6', 'For difficult work'],
@@ -14,6 +14,7 @@ function useSubmit(action: () => Promise<void>) {
   const [error, setError] = useState('');
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError('');
     action().catch((x: Error) => { setError(x.message); setBusy(false); });
@@ -61,7 +62,7 @@ export function NewTaskDialog({ project, claude, previous, onClose, onAdded }: {
   const { busy, error, submit } = useSubmit(async () => onAdded(await api.addTask({ projectId: project.id, title: form.title, prompt: form.prompt, agent: 'claude', model: form.model, check: form.check, budgetUsd: Number(form.budget) })));
   return (
     <Dialog title="New task" intro={`An agent starts on it in its own copy of ${project.name}.`} onClose={onClose}>
-      <form onSubmit={submit}>
+      <form onSubmit={submit} onKeyDown={sendWithEnter}>
         {!claude && <p className="error">Claude Code was not found on this computer, so this task would fail. Install it, then restart Switchyard.</p>}
         <label>Title<input value={form.title} onChange={set('title')} required maxLength={120} placeholder="Fix the login redirect" /></label>
         <label>Instructions<textarea value={form.prompt} onChange={set('prompt')} required rows={6} placeholder="What should change, and how will you know it is right?" /></label>
@@ -71,7 +72,7 @@ export function NewTaskDialog({ project, claude, previous, onClose, onAdded }: {
           <label>Spending limit per run<span className="prefix"><input type="number" value={form.budget} onChange={set('budget')} min="0.05" max="100" step="0.05" required /></span></label>
         </div>
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="row end"><button type="button" onClick={onClose}>Cancel</button><button className="primary" disabled={busy}>Start task</button></div>
+        <div className="row end"><button type="button" onClick={onClose}>Cancel</button><button className="primary" disabled={busy} title={SEND_KEYS}>Start task</button></div>
       </form>
     </Dialog>
   );

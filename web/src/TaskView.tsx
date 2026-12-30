@@ -3,7 +3,7 @@ import { FORCE, canBoard, canDo, isActive, isConflicted, type Action, type Clash
 import { api, useLoaded } from './api.ts';
 import { Changes, type Comment } from './Changes.tsx';
 import { VERB, iconOf } from './Overview.tsx';
-import { Delta, Icon, STATUS, Signal, clock, lookOf, money, plural } from './parts.tsx';
+import { Delta, Icon, SEND_KEYS, STATUS, Signal, clock, lookOf, money, plural, sendWithEnter } from './parts.tsx';
 
 type Tab = 'changes' | 'activity' | 'check';
 interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; clashes: Clash[]; sandboxed: boolean; /** Whether this is approved for the next train. Null while one is running. */ boarded: boolean | null; onBoard(on: boolean): void; onBack(): void; onSelect(id: string): void }
@@ -96,11 +96,11 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, board
         {tab === 'check' && <CheckOutput task={task} sandboxed={sandboxed} />}
       </div>
       {canDo('revise', task.status) && (
-        <form className="reply" onSubmit={(e) => { e.preventDefault(); void act('revise', feedback); }}>
+        <form className="reply" onKeyDown={sendWithEnter} onSubmit={(e) => { e.preventDefault(); if (feedback && busy === null) void act('revise', feedback); }}>
           <label><span className="sr">Ask for changes</span>
             <textarea rows={2} value={message} onChange={(e) => setMessage(e.target.value)} placeholder={tab === 'changes' && task.stats?.files ? 'Ask for changes, or select a line above to comment on it' : 'Ask for changes'} />
           </label>
-          <button className="primary" disabled={!feedback || busy !== null}><Icon name="send" />{comments.length ? `Send with ${comments.length} comment${comments.length > 1 ? 's' : ''}` : 'Send to agent'}</button>
+          <button className="primary" disabled={!feedback || busy !== null} title={SEND_KEYS}><Icon name="send" />{comments.length ? `Send with ${comments.length} comment${comments.length > 1 ? 's' : ''}` : 'Send to agent'}</button>
         </form>
       )}
     </main>

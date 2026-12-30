@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import type { Status, Task } from '../../shared/types.ts';
 
 export const money = (usd: number): string => (usd === 0 ? '$0' : usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`);
@@ -50,6 +50,14 @@ export function Delta({ stats }: { stats: { additions: number; deletions: number
   const green = Math.round((stats.additions / total) * 5);
   return <span className="delta"><ins>+{stats.additions}</ins> <del>−{stats.deletions}</del><span aria-hidden="true">{[0, 1, 2, 3, 4].map((i) => <i key={i} className={i < green ? 'add' : 'del'} />)}</span></span>;
 }
+
+/** Enter in a box of several lines starts a new line, so sending needs a key of its own. */
+export const sendWithEnter = (e: KeyboardEvent<HTMLFormElement>): void => {
+  if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return;
+  e.preventDefault();
+  e.currentTarget.requestSubmit();
+};
+export const SEND_KEYS = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac') ? '⌘ Enter' : 'Ctrl Enter';
 
 /** The browser's own dialog, which handles focus, Escape and the page behind it. */
 export function Dialog({ title, intro, className, onClose, children }: { title: string; intro?: string; className?: string; onClose(): void; children: ReactNode }) {
