@@ -263,6 +263,26 @@ test('cancel, continue and discard', async (t) => {
   await assert.rejects(fs.access(task.worktree));
 });
 
+test('continuing after only the check was stopped runs the check again, not the agent', async (t) => {
+  const { root, engine, store, agent, add, until } = await setup(t);
+  const go = path.join(root, 'go');
+  const task = add(write('a.txt', 'done\n'), { check: `test -f ${go} || sleep 30` });
+  const { head } = await until(task.id, 'checking');
+  await engine.act(task.id, 'cancel');
+  await fs.writeFile(go, '');
+  await engine.act(task.id, 'retry');
+  const done = await until(task.id, 'review', 'failed');
+  assert.equal(done.checkResult?.ok, true, done.note);
+  assert.equal(agent.prompts.length, 1, 'the agent was not paid to look at finished work');
+  assert.deepEqual([done.head, done.runs, done.costUsd], [head, 1, 0.01]);
+  assert.match(store.activity(task.id).map((a) => a.text).join('\n'), /only the check is run again/);
+
+  // Anything left to do, such as a request from the person, still goes to the agent.
+  await engine.act(task.id, 'revise', 'one more thing');
+  await until(task.id, 'review');
+  assert.equal(agent.prompts.length, 2);
+});
+
 test('no changes and thrown errors both end in a clear failure', async (t) => {
   const { add, until } = await setup(t);
   assert.match((await until(add(async () => {}).id, 'failed')).note, /without changing/);

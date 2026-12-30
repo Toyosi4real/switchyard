@@ -200,6 +200,11 @@ export class Worktree {
 
   async head(): Promise<string> { return (await this.#run('rev-parse', 'HEAD')).trim(); }
 
+  /** True when the copy holds exactly this commit: nothing edited, added or half merged since. */
+  async isCleanAt(commit: string): Promise<boolean> {
+    return await this.head() === commit && (await this.#run('status', '--porcelain')).trim() === '';
+  }
+
   async commitAll(message: string): Promise<string> {
     await this.#run('add', '--all');
     const clean = (await exec(this.#args(['diff', '--cached', '--quiet']), this.path)).code === 0;

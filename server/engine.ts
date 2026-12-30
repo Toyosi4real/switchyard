@@ -191,37 +191,43 @@ export class Engine {
       if (await fs.readlink(link).catch(() => null) === path.join(project.path, 'node_modules')) await fs.unlink(link);
       if (stopped()) return;
 
-      const resume = task.runs > 0;
-      const prompt = task.followUp || (resume ? 'You were interrupted. Check the current state of the files, then finish the task.' : task.prompt);
-      if (resume) store.log({ taskId: id, kind: 'you', text: prompt });
-      else task = store.update(id, { sessionId: randomUUID() }); // an earlier start may have used up the old one
-      // A run counts once the agent has said or done something: only then is there a conversation to resume.
-      const count = (): void => { if (store.task(id)!.runs === task.runs) store.update(id, { runs: task.runs + 1 }); };
-      const outcome = await this.#agents[task.agent].run({
-        task, prompt, resume, signal,
-        report: (activity) => { count(); store.log({ taskId: id, ...activity }); },
-        started: (pid) => { store.update(id, { pid }); },
-      });
-      task = store.update(id, { pid: null, costUsd: task.costUsd + outcome.costUsd });
-      if (stopped()) return;
-      if (!outcome.ok) {
-        store.log({ taskId: id, kind: 'error', text: outcome.error ?? 'The agent failed' });
-        store.update(id, { status: 'failed', note: outcome.error ?? 'The agent failed', finishedAt: Date.now() });
-        return;
-      }
+      // Stopped or closed during the check, with the agent's work already committed: paying for another run would change nothing.
+      const finished = task.head !== '' && !task.followUp && task.resolving.length === 0 && task.check !== '' && (task.stats?.files ?? 0) > 0 && await tree.isCleanAt(task.head);
+      if (finished) {
+        store.log({ taskId: id, kind: 'system', text: 'The work was already finished, so only the check is run again' });
+      } else {
+        const resume = task.runs > 0;
+        const prompt = task.followUp || (resume ? 'You were interrupted. Check the current state of the files, then finish the task.' : task.prompt);
+        if (resume) store.log({ taskId: id, kind: 'you', text: prompt });
+        else task = store.update(id, { sessionId: randomUUID() }); // an earlier start may have used up the old one
+        // A run counts once the agent has said or done something: only then is there a conversation to resume.
+        const count = (): void => { if (store.task(id)!.runs === task.runs) store.update(id, { runs: task.runs + 1 }); };
+        const outcome = await this.#agents[task.agent].run({
+          task, prompt, resume, signal,
+          report: (activity) => { count(); store.log({ taskId: id, ...activity }); },
+          started: (pid) => { store.update(id, { pid }); },
+        });
+        task = store.update(id, { pid: null, costUsd: task.costUsd + outcome.costUsd });
+        if (stopped()) return;
+        if (!outcome.ok) {
+          store.log({ taskId: id, kind: 'error', text: outcome.error ?? 'The agent failed' });
+          store.update(id, { status: 'failed', note: outcome.error ?? 'The agent failed', finishedAt: Date.now() });
+          return;
+        }
 
-      const unresolved = await this.#stillConflicted(task);
-      if (unresolved.length > 0) {
-        store.update(id, { status: 'failed', note: `Conflict markers are still in ${unresolved.join(', ')}`, finishedAt: Date.now() });
-        return;
+        const unresolved = await this.#stillConflicted(task);
+        if (unresolved.length > 0) {
+          store.update(id, { status: 'failed', note: `Conflict markers are still in ${unresolved.join(', ')}`, finishedAt: Date.now() });
+          return;
+        }
+        const head = await tree.commitAll(`${task.title}\n\nWritten by ${task.agent === 'demo' ? 'the demo agent' : task.model} in Switchyard.`);
+        const stats = await repo.diffStats(await repo.mergeBase(`refs/heads/${project.target}`, head), head);
+        if (stats.files === 0) {
+          store.update(id, { status: 'failed', head, stats, note: 'The agent finished without changing any files', finishedAt: Date.now() });
+          return;
+        }
+        task = store.update(id, { head, stats, followUp: '', resolving: [] });
       }
-      const head = await tree.commitAll(`${task.title}\n\nWritten by ${task.agent === 'demo' ? 'the demo agent' : task.model} in Switchyard.`);
-      const stats = await repo.diffStats(await repo.mergeBase(`refs/heads/${project.target}`, head), head);
-      if (stats.files === 0) {
-        store.update(id, { status: 'failed', head, stats, note: 'The agent finished without changing any files', finishedAt: Date.now() });
-        return;
-      }
-      task = store.update(id, { head, stats, followUp: '', resolving: [] });
       if (task.check) {
         store.update(id, { status: 'checking' });
         const result = await this.#check(task.check, task.worktree, project, signal);
