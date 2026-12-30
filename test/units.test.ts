@@ -10,7 +10,7 @@ import { ClaudeAgent, claudeArgs, interpret } from '../server/agents/claude.ts';
 import { parseHunks } from '../server/git.ts';
 import { createServer, isTrusted } from '../server/http.ts';
 import { isOurProcess, runCheck } from '../server/process.ts';
-import { hang, setup, write } from './helpers.ts';
+import { git, hang, setup, write } from './helpers.ts';
 
 test('parses diffs, including lines that look like headers', () => {
   const [h] = parseHunks(['diff --git a/x b/x', '--- a/x', '+++ b/x', '@@ -3,3 +3,3 @@ fn()', ' same', '--- old', '+++ new', ' end', '\\ No newline at end of file', ''].join('\n'));
@@ -89,6 +89,16 @@ test('the spending limit must be at least one cent and at most $100', async (t) 
   assert.equal(store.tasks().length, 0);
   assert.equal(add(hang, { budgetUsd: 0.01 }).budgetUsd, 0.01);
   assert.equal(add(hang, { budgetUsd: 100 }).budgetUsd, 100);
+});
+
+test('a title pasted with line breaks is kept on one line', async (t) => {
+  const { repo, engine, add, until } = await setup(t);
+  const task = add(write('a.txt', 'x\n'), { title: ' Fix the\n\tlogin   redirect\r\n' });
+  assert.equal(task.title, 'Fix the login redirect');
+  await until(task.id, 'review');
+  await engine.act(task.id, 'approve');
+  assert.equal(git(repo, 'log', '-1', '--format=%s'), 'Merge "Fix the login redirect"');
+  assert.throws(() => add(hang, { title: ' \n ' }), /needs a title/);
 });
 
 test('branch names are made from the title and stay tidy', async (t) => {

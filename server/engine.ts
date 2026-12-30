@@ -129,14 +129,16 @@ export class Engine {
 
   addTask(input: NewTask): Task {
     if (!this.#store.project(input.projectId)) throw new UserError('Unknown project');
-    if (!input.title.trim() || !input.prompt.trim()) throw new UserError('A task needs a title and instructions');
-    if (input.title.trim().length > 120) throw new UserError('A title can be at most 120 characters');
+    // The title becomes the first line of two commit messages, so it has to stay on one line.
+    const title = input.title.replace(/\s+/g, ' ').trim();
+    if (!title || !input.prompt.trim()) throw new UserError('A task needs a title and instructions');
+    if (title.length > 120) throw new UserError('A title can be at most 120 characters');
     // Claude Code is given the limit in whole cents, so anything smaller would reach it as $0.00.
     if (!(input.budgetUsd >= 0.01 && input.budgetUsd <= 100)) throw new UserError('The spending limit must be between $0.01 and $100');
     const id = randomUUID();
     const task: Task = {
-      id, projectId: input.projectId, title: input.title.trim(), prompt: input.prompt.trim(), agent: input.agent, model: input.model, check: input.check.trim(), budgetUsd: input.budgetUsd,
-      status: 'queued', note: '', branch: `switchyard/${slug(input.title)}-${id.slice(0, 6)}`, worktree: path.join(this.#dataDir, 'worktrees', id), head: '', mergeCommit: '',
+      id, projectId: input.projectId, title, prompt: input.prompt.trim(), agent: input.agent, model: input.model, check: input.check.trim(), budgetUsd: input.budgetUsd,
+      status: 'queued', note: '', branch: `switchyard/${slug(title)}-${id.slice(0, 6)}`, worktree: path.join(this.#dataDir, 'worktrees', id), head: '', mergeCommit: '',
       sessionId: randomUUID(), followUp: '', resolving: [], pid: null, runs: 0, costUsd: 0, checkResult: null, stats: null, createdAt: Date.now(), startedAt: null, finishedAt: null,
     };
     this.#store.addTask(task);
