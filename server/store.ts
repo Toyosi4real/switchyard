@@ -1,7 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { canMove, type Activity, type AppEvent, type LoggedActivity, type Project, type Settings, type Status, type Task, type Train } from '../shared/types.ts';
+
+/**
+ * Claims a data folder for this process, or answers null if another one has it. The system lets go of
+ * the claim however the process ends, so a crash never leaves a stale one behind.
+ */
+export function claimFolder(dir: string): { release(): void } | null {
+  const db = new DatabaseSync(path.join(dir, 'lock.sqlite'));
+  try { db.exec('BEGIN EXCLUSIVE'); } catch (error) {
+    db.close();
+    if ((error as { errcode?: number }).errcode === 5) return null; // SQLITE_BUSY
+    throw error;
+  }
+  return { release: () => db.close() };
+}
 
 type Payload = AppEvent extends infer E ? (E extends AppEvent ? Omit<E, 'seq'> : never) : never;
 

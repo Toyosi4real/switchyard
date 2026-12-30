@@ -242,6 +242,34 @@ test('the command explains itself and refuses arguments it would otherwise ignor
   assert.match(wrong.stderr, /PORT {2,}the port to listen on/, 'and it shows what would have worked');
 });
 
+test('a second copy cannot take over a data folder that is in use', { timeout: 40_000 }, async (t) => {
+  const { root } = await setup(t);
+  const home = path.join(root, 'home');
+  const free = async (): Promise<number> => {
+    const probe = http.createServer().listen(0, '127.0.0.1');
+    await new Promise((resolve) => probe.once('listening', resolve));
+    const { port } = probe.address() as { port: number };
+    await new Promise((resolve) => probe.close(resolve));
+    return port;
+  };
+  const start = async () => {
+    const child = spawn(process.execPath, [path.resolve(import.meta.dirname, '../server/main.ts')], { env: { ...process.env, SWITCHYARD_HOME: home, PORT: String(await free()) }, stdio: ['ignore', 'pipe', 'pipe'] });
+    t.after(() => child.kill('SIGKILL'));
+    return await new Promise<{ child: typeof child; said: string }>((resolve) => {
+      let said = '';
+      for (const out of [child.stdout, child.stderr]) out.on('data', (d: Buffer) => { said += d; if (said.includes('running at')) resolve({ child, said }); });
+      child.on('close', (code) => resolve({ child, said: `${said}code ${code}` }));
+    });
+  };
+  const first = await start();
+  assert.match(first.said, /running at/);
+  assert.match((await start()).said, /^Switchyard is already running with the data in .*home\. .*SWITCHYARD_HOME.*\ncode 1$/, 'even on another port');
+  const gone = new Promise((resolve) => first.child.once('close', resolve));
+  first.child.kill('SIGKILL');
+  await gone;
+  assert.match((await start()).said, /running at/, 'a crash does not leave the folder claimed');
+});
+
 test('says how to build the interface when it has not been built', async (t) => {
   const { root, store, engine } = await setup(t);
   const server = createServer({ store, engine, staticDir: path.join(root, 'missing'), claudeVersion: null });

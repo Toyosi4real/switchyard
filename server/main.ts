@@ -8,7 +8,7 @@ import { DemoAgent } from './agents/demo.ts';
 import { Engine, checkMinutes } from './engine.ts';
 import { gitProblem, gitVersion } from './git.ts';
 import { createServer } from './http.ts';
-import { Store } from './store.ts';
+import { Store, claimFolder } from './store.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -55,6 +55,12 @@ if (problem) {
 }
 fs.mkdirSync(path.join(dataDir, 'worktrees'), { recursive: true, mode: 0o700 });
 
+// Starting on another port is no protection: a second copy would take the first one's agents for leftovers of a crash and stop them.
+const claim = claimFolder(dataDir);
+if (!claim) {
+  console.error(`Switchyard is already running with the data in ${dataDir}. Use that one, or set SWITCHYARD_HOME to another folder to run a second.`);
+  process.exit(1);
+}
 const store = new Store(path.join(dataDir, 'switchyard.sqlite'));
 store.compact();
 const engine = new Engine({ store, dataDir: fs.realpathSync(dataDir), agents: { claude: new ClaudeAgent(), demo: new DemoAgent() }, checkMinutes: minutes });
@@ -76,6 +82,6 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     if (closing) process.exit(1);
     closing = true;
     console.log('\nStopping agents...');
-    void engine.shutdown().finally(() => { store.close(); process.exit(0); });
+    void engine.shutdown().finally(() => { store.close(); claim.release(); process.exit(0); });
   });
 }

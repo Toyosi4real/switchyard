@@ -215,11 +215,12 @@ test('the demo agent makes its prepared revision once, and says so when it has n
   for (const x of store.tasks()) await until(x.id, 'review');
   const last = (id: string): string => store.activity(id).findLast((a) => a.kind === 'say')!.text;
   const revise = async (id: string): Promise<string> => { await engine.act(id, 'revise', 'Say more in the README'); return (await until(id, 'review')).head; };
+  const before = store.task(discounts!.id)!.head;
   const once = await revise(quantities!.id);
   assert.match(last(quantities!.id), /take another look/);
   assert.equal(await revise(quantities!.id), once, 'the same line is not added again');
   assert.match(last(quantities!.id), /nothing changed/);
-  assert.equal(await revise(discounts!.id), discounts && store.task(discounts.id)!.head);
+  assert.equal(await revise(discounts!.id), before);
   assert.match(last(discounts!.id), /nothing changed/);
 });
 
