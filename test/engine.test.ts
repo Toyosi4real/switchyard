@@ -360,6 +360,21 @@ test('checks are isolated but can use installed packages', { skip: !canSandbox }
   await assert.rejects(fs.access(path.join(repo, 'node_modules/dep/x')));
 });
 
+test('packages lent to a check that a crash cut short are not committed as part of the change', async (t) => {
+  const { repo, engine, add, until } = await setup(t);
+  await fs.mkdir(path.join(repo, 'node_modules/dep'), { recursive: true });
+  // The usual way to ignore the folder, which does not cover a link of the same name.
+  await fs.writeFile(path.join(repo, '.git/info/exclude'), 'node_modules/\n');
+  const task = add(async (c) => write('a.txt', c.resume ? 'second\n' : 'first\n')(c));
+  await until(task.id, 'review');
+  // What is left in the task's copy when Switchyard dies while the check is running.
+  await fs.symlink(path.join(repo, 'node_modules'), path.join(task.worktree, 'node_modules'));
+  await engine.act(task.id, 'revise', 'say second');
+  const done = await until(task.id, 'review');
+  assert.equal(git(repo, 'ls-tree', '-r', '--name-only', done.head), 'a.txt\nb.txt');
+  assert.equal(done.stats!.files, 1);
+});
+
 test('the sample project runs from start to finish', async (t) => {
   const { DemoAgent } = await import('../server/agents/demo.ts');
   const { store, dataDir, until } = await setup(t);

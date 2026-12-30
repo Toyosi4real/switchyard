@@ -176,6 +176,9 @@ export class Engine {
       const { project, repo } = await this.#open(task);
       const exists = await fs.access(task.worktree).then(() => true, () => false);
       const tree = exists ? await repo.worktree(task.worktree) : await repo.addWorktree(task.worktree, task.branch, await repo.resolve(`refs/heads/${project.target}`));
+      // A crash during a check leaves the lent packages linked into the copy, where the next commit would pick the link up.
+      const link = path.join(task.worktree, 'node_modules');
+      if (await fs.readlink(link).catch(() => null) === path.join(project.path, 'node_modules')) await fs.unlink(link);
       if (stopped()) return;
 
       const resume = task.runs > 0;
