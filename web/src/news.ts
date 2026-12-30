@@ -37,3 +37,27 @@ export function useNews(state: Seen, tell: (news: News[]) => void): void {
     if (news.length > 0) tell(news);
   }, [state]); // eslint-disable-line -- `tell` is only ever the current one
 }
+
+const WANTED = 'switchyard.notify';
+const supported = typeof Notification !== 'undefined';
+export const wantsNotices = (): boolean => supported && Notification.permission === 'granted' && localStorage.getItem(WANTED) === 'on';
+
+/** Asks the browser for permission if it has to, so only ever call this from a click. Throws what to tell the person if they cannot be given. */
+export async function setNotices(on: boolean): Promise<void> {
+  if (!on) return void localStorage.removeItem(WANTED);
+  if (!supported) throw new Error('This browser cannot show notifications.');
+  const answer = await Notification.requestPermission();
+  if (answer === 'denied') throw new Error("Notifications are blocked for Switchyard. Allow them in your browser's settings for this address, then try again.");
+  if (answer !== 'granted') throw new Error('Notifications stay off until you allow them.');
+  localStorage.setItem(WANTED, 'on');
+}
+
+/** Tells someone who is in another window or tab. Whoever is looking at the page can see it already. */
+export function notify(news: News[], open: (n: News) => void): void {
+  if (!wantsNotices() || document.hasFocus()) return;
+  for (const n of news) {
+    // The tag makes several open pages show one notification between them, and a newer word replace an older one.
+    const notice = new Notification(n.title, { body: n.text, tag: n.id });
+    notice.onclick = () => { window.focus(); open(n); notice.close(); };
+  }
+}

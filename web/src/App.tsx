@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { canBoard, isConflicted, type Project, type Task } from '../../shared/types.ts';
 import { api, useAppState, useLoaded, useRoute, type AppState } from './api.ts';
 import { NewTaskDialog, ProjectDialog, ProjectSettingsDialog, RemoveProjectDialog } from './Dialogs.tsx';
-import { useNews } from './news.ts';
+import { notify, setNotices, useNews, wantsNotices } from './news.ts';
 import { Overview } from './Overview.tsx';
 import { Palette } from './Palette.tsx';
 import { Icon, Mark, Signal, money } from './parts.tsx';
@@ -71,7 +71,12 @@ function Workspace({ state }: { state: AppState }) {
   const [dialog, setDialog] = useState<'task' | 'project' | 'settings' | 'remove' | 'search' | null>(null);
   const [error, setError] = useState('');
   const [said, setSaid] = useState('');
-  useNews(state, (news) => setSaid(news.map((n) => `${n.title}: ${n.text}`).join('. ')));
+  const [notices, setNoticesOn] = useState(wantsNotices);
+  const toggleNotices = () => { setNotices(!notices).then(() => { setNoticesOn(!notices); setError(''); }, (e: Error) => setError(e.message)); };
+  useNews(state, (news) => {
+    setSaid(news.map((n) => `${n.title}: ${n.text}`).join('. '));
+    notify(news, (n) => { setDialog(null); route.go(n.projectId, n.taskId); });
+  });
   const project = state.projects.find((p) => route.project !== '' && p.id.startsWith(route.project)) ?? state.projects.at(-1)!;
   const tasks = useMemo(() => state.tasks.filter((t) => t.projectId === project.id), [state.tasks, project.id]);
   const selected = tasks.find((t) => route.task !== '' && t.id.startsWith(route.task)) ?? null;
@@ -111,7 +116,7 @@ function Workspace({ state }: { state: AppState }) {
     <div className={selected ? 'app has-selection' : 'app'}>
       <p className="sr" role="status" id="news">{said}</p>
       <aside>
-        <div className="brand"><Mark /><strong>Switchyard</strong><button className="icon-button" aria-label="New task" onClick={() => setDialog('task')}><Icon name="plus" /></button></div>
+        <div className="brand"><Mark /><strong>Switchyard</strong><button className="icon-button" aria-label="Notify me when work needs me" title={notices ? 'You are told when work needs you while you are in another window' : 'Get a notification when work needs you while you are in another window'} aria-pressed={notices} onClick={toggleNotices}><Icon name={notices ? 'bell' : 'silent'} /></button><button className="icon-button" aria-label="New task" onClick={() => setDialog('task')}><Icon name="plus" /></button></div>
         <label className="project"><span className="sr">Project</span>
           <select value={project.id} onChange={(e) => (e.target.value === '+' ? setDialog('project') : e.target.value === '=' ? setDialog('settings') : e.target.value === '-' ? setDialog('remove') : choose(state.projects.find((p) => p.id === e.target.value)!))}>
             {state.projects.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.target})</option>)}
@@ -169,6 +174,7 @@ function Workspace({ state }: { state: AppState }) {
         ...(!running && ready.length > boarded.length ? [{ name: `Approve all ${ready.length} ready changes for the merge train`, icon: 'done' as const, run: () => { setApproved(ready.map((t) => t.id)); showTrain(); } }] : []),
         ...(running ? [{ name: 'Stop the merge train', icon: 'stop' as const, run: () => { showTrain(); api.stopTrain(train.id).then(() => setError(''), (e: Error) => setError(e.message)); } }] : []),
         ...(train || boarded.length > 0 ? [{ name: 'Show the merge train', icon: 'train' as const, run: showTrain }] : []),
+        { name: notices ? 'Turn notifications off' : 'Notify me when work needs me', icon: notices ? 'silent' : 'bell', run: toggleNotices },
         { name: 'Open a project', icon: 'folder', run: () => setDialog('project') },
         { name: `Settings for ${project.name}`, icon: 'edit', run: () => setDialog('settings') },
         { name: `Remove ${project.name} from Switchyard`, icon: 'close', run: () => setDialog('remove') },

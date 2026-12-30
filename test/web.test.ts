@@ -118,3 +118,34 @@ test('a finished task is announced wherever the person is in the app', options, 
   await page.until(`document.getElementById('news').textContent === 'Fix the login: Ready for review (repo)'`);
   assert.deepEqual(page.errors, []);
 });
+
+test('notifications are asked for with a click, shown only to someone who is elsewhere, and lead to the task', options, async (t) => {
+  const s = await setup(t);
+  const page = await openPage(t, s);
+  // The browser's own prompt and notifications cannot be reached from here, so the page is given stand-ins.
+  await page.run(`window.shown = []; window.looking = true; document.hasFocus = () => window.looking; window.focus = () => {};
+    window.Notification = class { static permission = 'default'; static answer = 'denied'; static async requestPermission() { return Notification.permission = Notification.answer; } constructor(title, { body }) { this.title = title; this.body = body; shown.push(this); } close() {} }; null`);
+  await page.click('Notify me when work needs me');
+  await page.see('Notifications are blocked for Switchyard');
+  await page.run(`Notification.answer = 'granted'`);
+  await page.click('Notify me when work needs me');
+  await page.until(`document.querySelector('.brand [aria-pressed=true]')`);
+  const finish = async (title: string): Promise<string> => {
+    const { id } = s.add(write(`${title}.txt`, 'x\n'), { title });
+    await s.until(id, 'review');
+    await page.until(`document.getElementById('news').textContent.startsWith('${title}')`);
+    return id;
+  };
+  await finish('First');
+  assert.equal(await page.run('shown.length'), 0, 'the page is in front');
+  await page.run('looking = false');
+  const second = await finish('Second');
+  assert.deepEqual(await page.run('shown.map((n) => [n.title, n.body])'), [['Second', 'Ready for review (repo)']]);
+  await page.run('shown[0].onclick()');
+  await page.until(`location.hash.endsWith('${second.slice(0, 8)}')`);
+  await page.click('Notify me when work needs me');
+  await page.until(`document.querySelector('.brand [aria-pressed=false]')`);
+  await finish('Third');
+  assert.equal(await page.run('shown.length'), 1);
+  assert.deepEqual(page.errors, []);
+});
