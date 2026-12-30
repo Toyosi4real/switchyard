@@ -380,6 +380,16 @@ test('a check that runs too long is stopped, and the limit can be changed', asyn
   for (const bad of ['0', '0.5', '241', '-3', 'ten', 'Infinity']) assert.throws(() => checkMinutes(bad), /must be a number from 1 to 240, not "/, bad);
 });
 
+test('work can still be discarded after the project folder was deleted or moved', async (t) => {
+  const { repo, engine, store, add, until } = await setup(t);
+  const task = add(write('a.txt', 'x\n'));
+  await until(task.id, 'review');
+  await fs.rm(repo, { recursive: true, force: true });
+  await engine.act(task.id, 'discard');
+  assert.equal(store.task(task.id)!.status, 'discarded');
+  await assert.rejects(fs.access(task.worktree), 'its copy does not stay behind in the data folder');
+});
+
 test('no changes and thrown errors both end in a clear failure', async (t) => {
   const { add, until } = await setup(t);
   assert.match((await until(add(async () => {}).id, 'failed')).note, /without changing/);

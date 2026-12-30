@@ -326,8 +326,10 @@ export class Engine {
       case 'discard': {
         this.#store.update(id, { status: 'discarded', note: '' });
         await this.#running.get(id)?.done;
-        const { repo } = await this.#open(task);
-        return await repo.removeWorktree(task.worktree, task.branch);
+        // Without the repository there is no branch left to delete, but the copy is ours and must still go.
+        const repo = await this.#open(task).then((found) => found.repo, () => null);
+        if (repo) await repo.removeWorktree(task.worktree, task.branch);
+        return await fs.rm(task.worktree, { recursive: true, force: true });
       }
       case 'resolve': return await this.#resolve(task);
       case 'approve':
