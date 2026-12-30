@@ -9,7 +9,7 @@ import { conflictNote, duration, type AppEvent, type Task, type Train } from '..
 import { ClaudeAgent, claudeArgs, interpret } from '../server/agents/claude.ts';
 import { gitProblem, gitVersion, parseHunks } from '../server/git.ts';
 import { createServer, isTrusted } from '../server/http.ts';
-import { isOurProcess, runCheck } from '../server/process.ts';
+import { isOurProcess, runCheck, settled } from '../server/process.ts';
 import { Store } from '../server/store.ts';
 import { newsBetween } from '../web/src/news.ts';
 import { git, hang, setup, write } from './helpers.ts';
@@ -325,6 +325,13 @@ test('long check output keeps its end, says that the start is missing, and stays
   assert.match(long.output, /^\[The start of the output is not shown\]\né+END$/);
   assert.ok(!long.output.includes('\ufffd'), 'a character split between two reads is put back together');
   assert.equal((await run('echo short')).output, 'short');
+});
+
+test('check output is shown without colour codes and rewritten progress lines', async (t) => {
+  const { root } = await setup(t);
+  const result = await runCheck(String.raw`printf '\033[1;31mFAIL\033[0m login\n10%%\r50%%\r100%% done\r\nend\r'`, { cwd: root, tmp: root, readable: [], timeoutMs: 10_000, signal: new AbortController().signal });
+  assert.equal(result.output, 'FAIL login\n100% done\nend');
+  assert.equal(settled('one\ntwo\n'), 'one\ntwo\n');
 });
 
 test('a leftover agent is still recognised when the first lookups fail', async (t) => {

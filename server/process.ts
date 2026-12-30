@@ -2,6 +2,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
 export const killGroup = (pid: number, signal: NodeJS.Signals = 'SIGKILL'): void => {
   try { process.kill(-pid, signal); } catch { /* already gone */ }
@@ -54,6 +55,9 @@ const CHECK_PATH = [...new Set([path.dirname(realpathSync(process.execPath)), no
 export interface RunOptions { cwd: string; tmp: string; readable: string[]; timeoutMs: number; /** Added to the output of a check that ran out of time: what the person can do about it. */ timeoutHint?: string; signal: AbortSignal }
 const MAX_OUTPUT = 60_000;
 
+/** What a terminal would be left showing: no colour codes, and only the last state of a line that kept rewriting itself. */
+export const settled = (output: string): string => stripVTControlCharacters(output).replaceAll('\r\n', '\n').replace(/[^\n]*\r(?=[^\n])/g, '').replaceAll('\r', '');
+
 /**
  * Run a check command on code an agent wrote. On macOS it has no network, cannot read the
  * home folder and can only write to the task's own copy. It never sees the user's environment.
@@ -85,7 +89,7 @@ export async function runCheck(command: string, o: RunOptions): Promise<{ ok: bo
     const finish = (code: number | null, extra = ''): void => {
       clearTimeout(timer);
       o.signal.removeEventListener('abort', onAbort);
-      resolve({ ok: code === 0 && !reason, output: [cut ? '[The start of the output is not shown]' : '', output.trimEnd(), reason || extra].filter(Boolean).join('\n'), ms: Math.round(performance.now() - started) });
+      resolve({ ok: code === 0 && !reason, output: [cut ? '[The start of the output is not shown]' : '', settled(output).trimEnd(), reason || extra].filter(Boolean).join('\n'), ms: Math.round(performance.now() - started) });
     };
     child.on('error', (e) => finish(null, e.message));
     child.on('close', (code) => finish(code));
