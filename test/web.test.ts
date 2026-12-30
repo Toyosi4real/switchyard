@@ -87,3 +87,22 @@ test('a project is given a longer time limit for its checks, and goes back to th
   assert.equal(s.store.project(s.project.id)!.checkMinutes, undefined);
   assert.deepEqual(page.errors, []);
 });
+
+test('a screen reader hears what the agent does, but not the whole history', options, async (t) => {
+  const s = await setup(t);
+  let step = (_: string): void => {};
+  const task = s.add(async (c) => { step = (file) => c.report({ kind: 'tool', tool: 'Edit', file, text: '' }); await hang(c); });
+  await s.started(task.id);
+  step('old.ts');
+  const page = await openPage(t, s, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
+  await page.see('old.ts');
+  const spoken = `document.querySelector('.panel .sr[role=status]').textContent`;
+  assert.equal(await page.run(spoken), '');
+  step('one.ts');
+  await page.until(`${spoken} === 'Edited one.ts'`);
+  for (const file of ['two.ts', 'three.ts', 'four.ts']) step(file);
+  await page.see('four.ts');
+  assert.equal(await page.run(spoken), 'Edited one.ts', 'a burst does not interrupt what is being read');
+  await page.until(`${spoken} === 'Edited four.ts'`);
+  assert.deepEqual(page.errors, []);
+});

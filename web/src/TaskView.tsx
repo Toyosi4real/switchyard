@@ -133,12 +133,27 @@ function Journey({ task, target }: { task: Task; target: string }) {
   return <ol className={`journey ${lookOf(task)}`} aria-label={`Step ${now + 1} of ${steps.length}`}>{steps.map((s, i) => <li key={s} className={i < now || task.status === 'merged' ? 'past' : i === now ? 'now' : ''}><span>{s}</span></li>)}</ol>;
 }
 
+/** Reads out what the agent just did. An agent can take several steps a second, so only the latest is said, every few seconds. */
+function Spoken({ latest }: { latest: LoggedActivity | undefined }) {
+  const [said, setSaid] = useState<LoggedActivity>();
+  const spokenAt = useRef(0);
+  useEffect(() => {
+    if (!latest) return;
+    const timer = setTimeout(() => { spokenAt.current = Date.now(); setSaid(latest); }, Math.max(0, spokenAt.current + 4000 - Date.now()));
+    return () => clearTimeout(timer);
+  }, [latest]);
+  return <p className="sr" role="status">{said && (said.kind === 'tool' ? `${VERB[said.tool ?? ''] ?? said.tool} ${said.file ?? said.text}` : said.text.slice(0, 300))}</p>;
+}
+
 function ActivityLog({ task, live }: { task: Task; live: LoggedActivity[] }) {
   const { data, error } = useLoaded(task.id, () => api.activity(task.id));
+  const opened = useRef(live.at(-1)?.seq ?? 0);
   const items = useMemo(() => {
     const last = data?.at(-1)?.seq ?? 0;
     return data ? [...data, ...live.filter((a) => a.taskId === task.id && a.seq > last)] : [];
   }, [data, live, task.id]);
+  // Only what happens while the page is open is news. The history was there to be read all along.
+  const latest = live.findLast((a) => a.taskId === task.id && a.kind !== 'you' && a.seq > opened.current);
   const end = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useEffect(() => { if (follow.current) end.current?.scrollIntoView({ block: 'end' }); }, [items.length]);
@@ -162,6 +177,7 @@ function ActivityLog({ task, live }: { task: Task; live: LoggedActivity[] }) {
       </ol>
       {error && <p className="error">{error}</p>}
       {task.status === 'running' && <p className="thinking" role="status"><i /><i /><i />Working</p>}
+      <Spoken latest={latest} />
       <div ref={end} />
     </>
   );
