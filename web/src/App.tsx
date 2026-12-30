@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { canBoard, type Project, type Task } from '../../shared/types.ts';
+import { canBoard, isConflicted, type Project, type Task } from '../../shared/types.ts';
 import { api, useAppState, useLoaded, useRoute, type AppState } from './api.ts';
 import { NewTaskDialog, ProjectDialog, RemoveProjectDialog } from './Dialogs.tsx';
 import { Overview } from './Overview.tsx';
@@ -174,7 +174,7 @@ function TaskLine({ task, latest, clashing }: { task: Task; latest?: { tool?: st
   let text: string;
   if (task.status === 'running') text = latest?.tool ? `${latest.tool} ${latest.file ?? latest.text}` : 'Thinking';
   else if (task.status === 'checking') text = `Running ${task.check}`;
-  else if (task.status === 'review') text = clashing ? `Ready, clashes with ${clashing} other${clashing > 1 ? 's' : ''}` : task.checkResult?.ok === false ? 'Ready, but the check failed' : 'Ready for review';
+  else if (task.status === 'review') text = isConflicted(task) ? 'Conflicts, and needs resolving' : clashing ? `Ready, clashes with ${clashing} other${clashing > 1 ? 's' : ''}` : task.checkResult?.ok === false ? 'Ready, but the check failed' : 'Ready for review';
   else if (task.status === 'merging') text = task.note || 'Merging';
   else if (task.status === 'queued') text = 'Waiting for a free agent';
   else if (task.status === 'merged') text = task.costUsd > 0 ? `Merged, ${money(task.costUsd)}` : 'Merged';

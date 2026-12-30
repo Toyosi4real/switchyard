@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { Status, Task } from '../../shared/types.ts';
+import { isConflicted, type Status, type Task } from '../../shared/types.ts';
 
 export const money = (usd: number): string => (usd === 0 ? '$0' : usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`);
 export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -23,13 +23,14 @@ export const STATUS: Record<Status, string> = {
 };
 
 export type Look = 'busy' | 'bad' | 'ready' | 'done' | 'paused' | 'idle';
-export const lookOf = ({ status, checkResult }: Pick<Task, 'status' | 'checkResult'>): Look =>
+export const lookOf = ({ status, checkResult, note }: Pick<Task, 'status' | 'checkResult' | 'note'>): Look =>
   status === 'running' || status === 'checking' || status === 'merging' ? 'busy'
-    : status === 'failed' || (status === 'review' && checkResult?.ok === false) ? 'bad'
+    // Work that cannot be merged as it is, because its check fails or it conflicts, is not ready whatever its status says.
+    : status === 'failed' || (status === 'review' && (checkResult?.ok === false || isConflicted({ status, note }))) ? 'bad'
     : status === 'review' ? 'ready' : status === 'merged' ? 'done' : status === 'interrupted' ? 'paused' : 'idle';
 
 /** Each state has its own shape as well as its own colour. */
-export function Signal({ task }: { task: Pick<Task, 'status' | 'checkResult'> }) {
+export function Signal({ task }: { task: Pick<Task, 'status' | 'checkResult' | 'note'> }) {
   const look = lookOf(task);
   const shape = {
     busy: <circle cx="8" cy="8" r="5.5" strokeDasharray="22 13" />,

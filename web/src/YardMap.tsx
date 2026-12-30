@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Clash, Status, Task } from '../../shared/types.ts';
+import { isConflicted, type Clash, type Status, type Task } from '../../shared/types.ts';
 import { STATUS, lookOf } from './parts.tsx';
 
 /** How far along the line each state has travelled. */
@@ -67,7 +67,7 @@ export function YardMap({ tasks, target, clashes, onSelect }: { tasks: Task[]; t
       <ul>{lanes.map(({ task, y, stops }) => (
         <li key={task.id}><button style={{ top: y - 27, left: start - 6, width: Math.max(120, width - start - 2 - merged.length * 26) }} onClick={() => onSelect(task.id)}>
           <span className="title">{task.title}</span>
-          {task.status !== 'merged' && <span className={`stage ${lookOf(task)}`} style={{ left: stops - start + 24 }}>{task.status === 'review' ? (task.checkResult?.ok === false ? 'Check failed' : 'Ready') : STATUS[task.status]}</span>}
+          {task.status !== 'merged' && <span className={`stage ${lookOf(task)}`} style={{ left: stops - start + 24 }}>{task.status === 'review' ? (isConflicted(task) ? 'Conflict' : task.checkResult?.ok === false ? 'Check failed' : 'Ready') : STATUS[task.status]}</span>}
         </button></li>
       ))}</ul>
       {open.length > 9 && <p className="quiet">{open.length - 9} more in the list</p>}

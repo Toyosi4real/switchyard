@@ -1,4 +1,4 @@
-import { canBoard, type Clash, type LoggedActivity, type Project, type Task, type Train } from '../../shared/types.ts';
+import { canBoard, isConflicted, type Clash, type LoggedActivity, type Project, type Task, type Train } from '../../shared/types.ts';
 import { api, useLoaded } from './api.ts';
 import { Delta, Icon, Signal, clock, money, plural, type IconName } from './parts.tsx';
 import { TrainPanel } from './Train.tsx';
@@ -23,7 +23,10 @@ export function Overview({ project, tasks, live, clashes, train, boarded, onBoar
   const seen = new Map([...(data ?? []), ...live.filter((a) => tasks.some((t) => t.id === a.taskId))].map((a) => [a.seq, a]));
   const feed = [...seen.values()].sort((a, b) => b.seq - a.seq).slice(0, 9);
 
-  const title = ready.length ? `${plural(ready.length, 'change')} ready for you`
+  // A change that was held back needs a decision as much as a new one does, but it is not ready to merge.
+  const mergeable = ready.filter(canBoard).length;
+  const title = mergeable ? `${plural(mergeable, 'change')} ready for you`
+    : ready.length ? `${plural(ready.length, 'change')} held back for you`
     : stuck.length ? `${plural(stuck.length, 'task')} stopped early`
     : busy.length ? `${plural(busy.length, 'agent')} at work`
     : tasks.length ? 'Everything is merged or set aside' : 'The yard is clear';
@@ -58,7 +61,7 @@ export function Overview({ project, tasks, live, clashes, train, boarded, onBoar
                 return (
                   <li key={t.id}><button onClick={() => onSelect(t.id)}>
                     <Signal task={t} /><span className="title">{t.title}</span>
-                    <span className="meta">{t.stats && t.stats.files > 0 && <><span>{plural(t.stats.files, 'file')}</span><Delta stats={t.stats} /></>}{t.checkResult && <span className={t.checkResult.ok ? 'good' : 'bad'}>{t.checkResult.ok ? 'Check passed' : 'Check failed'}</span>}{n > 0 && <span className="warn"><Icon name="warn" />Clashes with {n}</span>}</span>
+                    <span className="meta">{t.stats && t.stats.files > 0 && <><span>{plural(t.stats.files, 'file')}</span><Delta stats={t.stats} /></>}{t.checkResult && <span className={t.checkResult.ok ? 'good' : 'bad'}>{t.checkResult.ok ? 'Check passed' : 'Check failed'}</span>}{isConflicted(t) && <span className="bad">Conflicts with {project.target}</span>}{n > 0 && <span className="warn"><Icon name="warn" />Clashes with {n}</span>}</span>
                     <span className="go">Review</span>
                   </button>{canBoard(t) && train?.status !== 'running' && (
                     <button className="board" aria-pressed={on} onClick={() => onBoard(on ? boarded.filter((id) => id !== t.id) : [...boarded, t.id])}>{on && <Icon name="done" />}{on ? 'Approved' : 'Approve'}<span className="sr"> {t.title} for the merge train</span></button>
