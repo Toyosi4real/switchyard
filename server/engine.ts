@@ -489,6 +489,8 @@ export class Engine {
       const task = this.#store.task(id);
       // Anything may have happened to it while Git was being asked.
       if (task?.status !== 'review' || task.head !== head || isConflicted(task) === files.length > 0) continue;
+      // This one was held back with a longer story, and what is offered for it already brings the branch in.
+      if (task.checkResult?.ok === false && task.checkResult.where === 'merged') continue;
       this.#store.update(id, { note: files.length > 0 ? conflictNote(target!, files) : '' });
     }
     return clashes;
