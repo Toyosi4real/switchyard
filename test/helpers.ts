@@ -38,7 +38,10 @@ export async function setup(t: TestContext) {
   const store = new Store(path.join(dataDir, 'db.sqlite'));
   const agent = new FakeAgent();
   const engine = new Engine({ store, dataDir, agents: { claude: agent, demo: agent } });
-  t.after(async () => { await engine.shutdown(); store.close(); await fs.rm(root, { recursive: true, force: true }); });
+  /** Things to end before the database closes. */
+  const closing: (() => Promise<void>)[] = [];
+  const first = (end: () => Promise<void>): void => { closing.push(end); };
+  t.after(async () => { for (const end of closing) await end(); await engine.shutdown(); store.close(); await fs.rm(root, { recursive: true, force: true }); });
   const project = await engine.addProject(repo);
   const add = (behaviour: Behaviour, over: Partial<NewTask> = {}): Task => {
     const model = `m${Object.keys(agent.behaviour).length}`;
@@ -65,5 +68,5 @@ export async function setup(t: TestContext) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   };
-  return { root, repo, dataDir, store, engine, agent, project, add, until, started };
+  return { root, repo, dataDir, store, engine, agent, project, add, until, started, first };
 }

@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { test } from 'node:test';
+import { DemoAgent } from '../server/agents/demo.ts';
+import { Engine } from '../server/engine.ts';
+import { browserPath, openPage } from './browser.ts';
+import { hang, setup, write } from './helpers.ts';
+
+const options = { skip: browserPath ? false : 'no Chrome or Chromium found; set CHROME_PATH to one', timeout: 60_000 };
+
+test('the sample can be tried, approved and sent off on the merge train from the page', options, async (t) => {
+  const { store, engine: other, dataDir, project, first } = await setup(t);
+  await other.removeProject(project.id);
+  const demo = new DemoAgent(0);
+  const engine = new Engine({ store, dataDir, agents: { claude: demo, demo } });
+  first(() => engine.shutdown());
+  const page = await openPage(t, { store, engine, first });
+  await page.click('Try the sample project');
+  await page.see('5 changes ready for you');
+  await page.see('1 pair of changes will clash');
+  await page.click('Approve all 5');
+  await page.click('Send 5 changes to main');
+  await page.see('Arrived. 3 merged into main, 2 held back for you.');
+  assert.deepEqual(store.tasks().map((x) => x.status).sort(), ['merged', 'merged', 'merged', 'review', 'review']);
+  assert.deepEqual(page.errors, []);
+});
+
+test('a change is reviewed with a comment on a line, sent back and then merged', options, async (t) => {
+  const { repo, store, engine, agent, add, until, first } = await setup(t);
+  const task = add(async (c) => { await write('a.txt', c.resume ? 'one\n2\nthree\n' : 'one\nTWO\nthree\n')(c); });
+  const before = await until(task.id, 'review');
+  const page = await openPage(t, { store, engine, first }, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
+  await page.see('TWO');
+  await page.click('Comment on line 2');
+  await page.type('Use a digit');
+  await page.press('Enter', 'Meta');
+  await page.see('Send with 1 comment');
+  await page.click('Send with 1 comment');
+  await until(task.id, 'queued', 'running', 'review');
+  await page.until(`!document.body.innerText.includes('TWO') && document.body.innerText.includes('+1')`);
+  assert.notEqual((await until(task.id, 'review')).head, before.head);
+  assert.equal(agent.prompts.at(-1)!.prompt, 'a.txt:2 (TWO)\nUse a digit');
+  await page.click('Merge into main');
+  await until(task.id, 'merged');
+  assert.equal(await fs.readFile(path.join(repo, 'a.txt'), 'utf8'), 'one\n2\nthree\n');
+  assert.deepEqual(page.errors, []);
+});
+
+test('the keyboard opens the search, finds a task and stops it', options, async (t) => {
+  const { store, engine, add, started, until, first } = await setup(t);
+  add(hang, { title: 'Something else' });
+  const task = add(hang, { title: 'Rename the login page' });
+  await started(task.id);
+  const page = await openPage(t, { store, engine, first });
+  await page.see('2 agents at work');
+  await page.press('k', 'Meta');
+  await page.type('login');
+  await page.press('Enter');
+  await page.until(`document.querySelector('h1').innerText === 'Rename the login page'`);
+  assert.equal(await page.run('location.hash.split("/").length'), 3, 'the address names the task');
+  assert.equal(await page.run(`document.querySelector('dialog')`), null);
+  await page.click('Stop');
+  await until(task.id, 'cancelled');
+  await page.see('You stopped this task');
+  assert.deepEqual(page.errors, []);
+});

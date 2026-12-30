@@ -70,7 +70,7 @@ An agent's output is treated as untrusted.
 - The server listens only on your own machine. It rejects other hostnames, other origins and non-JSON requests, so a website you visit cannot control it.
 - After a restart, a process is stopped only if its command line still contains the task's session ID, since process numbers are reused.
 
-`test/engine.test.ts` and `test/units.test.ts` cover each of these, and `test/train.test.ts` covers the merge train.
+`test/engine.test.ts` and `test/units.test.ts` cover each of these, and `test/train.test.ts` covers the merge train. `test/web.test.ts` drives the interface in a headless Chrome or Chromium that is already installed, and is skipped where there is none. `CHROME_PATH` names one kept somewhere unusual.
 
 ## Limits
 
