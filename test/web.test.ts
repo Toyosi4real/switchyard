@@ -149,3 +149,21 @@ test('notifications are asked for with a click, shown only to someone who is els
   assert.equal(await page.run('shown.length'), 1);
   assert.deepEqual(page.errors, []);
 });
+
+test('a page left open through thousands of steps still shows all of them', options, async (t) => {
+  const s = await setup(t);
+  let step = (_: string): void => {};
+  const task = s.add(async (c) => { step = (text) => c.report({ kind: 'say', text }); await hang(c); });
+  await s.started(task.id);
+  const page = await openPage(t, s, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
+  await page.see('working');
+  const total = 2600;
+  for (let i = 1; i <= total; i++) {
+    step(`step ${i}`);
+    if (i % 200 === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  const shown = `[...document.querySelectorAll('.log li.say p')].map((p) => p.textContent)`;
+  await page.until(`${shown}.at(-1) === 'step ${total}'`);
+  await page.until(`${shown}.length === ${total + 1}`);
+  assert.deepEqual(page.errors, []);
+});

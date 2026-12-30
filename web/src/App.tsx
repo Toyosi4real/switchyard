@@ -160,7 +160,7 @@ function Workspace({ state }: { state: AppState }) {
       </aside>
 
       {selected
-        ? <TaskView key={selected.id} task={selected} project={project} tasks={tasks} live={state.live} clashes={(clashes ?? []).filter((c) => c.a === selected.id || c.b === selected.id)} sandboxed={state.sandboxed} boarded={running ? null : boarded.includes(selected.id)} onBoard={(on) => setApproved(on ? [...boarded, selected.id] : boarded.filter((id) => id !== selected.id))} onBack={() => setTaskId(null)} onSelect={setTaskId} />
+        ? <TaskView key={selected.id} task={selected} project={project} tasks={tasks} live={state.live} dropped={state.dropped} clashes={(clashes ?? []).filter((c) => c.a === selected.id || c.b === selected.id)} sandboxed={state.sandboxed} boarded={running ? null : boarded.includes(selected.id)} onBoard={(on) => setApproved(on ? [...boarded, selected.id] : boarded.filter((id) => id !== selected.id))} onBack={() => setTaskId(null)} onSelect={setTaskId} />
         : <Overview project={project} tasks={tasks} live={state.live} clashes={clashes ?? []} train={train && !dismissed.includes(train.id) ? train : null} boarded={boarded} onBoard={setApproved} onDismiss={dismiss} onSelect={setTaskId} onNew={() => setDialog('task')} />}
 
       {dialog === 'task' && <NewTaskDialog project={project} claude={state.claudeVersion !== null} previous={tasks.filter((t) => t.agent === 'claude').at(-1)} onClose={() => setDialog(null)} onAdded={(t) => { setDialog(null); setTaskId(t.id); }} />}

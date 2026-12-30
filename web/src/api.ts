@@ -25,13 +25,19 @@ export const api = {
   clashes: (projectId: string) => request<Clash[]>(`/api/projects/${projectId}/clashes`),
 };
 
-export interface AppState extends Snapshot { live: LoggedActivity[] }
+export interface AppState extends Snapshot {
+  /** The latest activity, of every task. */
+  live: LoggedActivity[];
+  /** Activity up to here is no longer in `live`. Whoever needs it whole has to load it again. */
+  dropped: number;
+}
+const KEEP_LIVE = 1000;
 
 const upsert = <T extends { id: string }>(items: T[], item: T): T[] =>
   items.some((x) => x.id === item.id) ? items.map((x) => (x.id === item.id ? item : x)) : [...items, item];
 
 function reduce(state: AppState | null, message: { snapshot: Snapshot } | { event: AppEvent }): AppState | null {
-  if ('snapshot' in message) return { ...message.snapshot, live: [] };
+  if ('snapshot' in message) return { ...message.snapshot, live: [], dropped: message.snapshot.seq };
   const { event } = message;
   if (!state || event.seq <= state.seq) return state;
   const next = { ...state, seq: event.seq };
@@ -44,7 +50,12 @@ function reduce(state: AppState | null, message: { snapshot: Snapshot } | { even
       const gone = new Set(state.tasks.filter((t) => t.projectId === event.projectId).map((t) => t.id));
       return { ...next, projects: state.projects.filter((p) => p.id !== event.projectId), tasks: state.tasks.filter((t) => !gone.has(t.id)), trains: state.trains.filter((t) => t.projectId !== event.projectId), live: state.live.filter((a) => !gone.has(a.taskId)) };
     }
-    case 'activity': return { ...next, live: [...state.live.slice(-2000), { ...event.activity, seq: event.seq }] };
+    case 'activity': {
+      const live = [...state.live, { ...event.activity, seq: event.seq }];
+      // Cut seldom and by half, since every open history is loaded again when it happens.
+      const cut = live.length > 2 * KEEP_LIVE ? live.length - KEEP_LIVE : 0;
+      return { ...next, live: live.slice(cut), dropped: cut > 0 ? live[cut - 1]!.seq : state.dropped };
+    }
   }
 }
 

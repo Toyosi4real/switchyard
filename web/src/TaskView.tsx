@@ -6,12 +6,12 @@ import { VERB, iconOf } from './Overview.tsx';
 import { Delta, Icon, SEND_KEYS, Signal, clock, lookOf, money, plural, sendWithEnter, stateOf, useNow } from './parts.tsx';
 
 type Tab = 'changes' | 'activity' | 'check';
-interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; clashes: Clash[]; sandboxed: boolean; /** Whether this is approved for the next train. Null while one is running. */ boarded: boolean | null; onBoard(on: boolean): void; onBack(): void; onSelect(id: string): void }
+interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; dropped: number; clashes: Clash[]; sandboxed: boolean; /** Whether this is approved for the next train. Null while one is running. */ boarded: boolean | null; onBoard(on: boolean): void; onBack(): void; onSelect(id: string): void }
 
 /** A review in progress, kept while the reviewer looks at another task, such as the one this clashes with. */
 const drafts = new Map<string, { head: string; message: string; comments: Comment[] }>();
 
-export function TaskView({ task, project, tasks, live, clashes, sandboxed, boarded, onBoard, onBack, onSelect }: Props) {
+export function TaskView({ task, project, tasks, live, dropped, clashes, sandboxed, boarded, onBoard, onBack, onSelect }: Props) {
   const [chosen, setChosen] = useState<Tab | null>(null);
   const tab = chosen ?? (task.head && !isActive(task.status) && task.status !== 'queued' ? 'changes' : 'activity');
   // Comments point at lines of one version, so a draft is only offered back for the version it was written on.
@@ -110,7 +110,7 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, board
       </header>
       <div className="panel" id="panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === 'changes' && <Changes task={task} comments={comments} onComments={canDo('revise', task.status) ? setComments : null} />}
-        {tab === 'activity' && <ActivityLog task={task} live={live} />}
+        {tab === 'activity' && <ActivityLog task={task} live={live} dropped={dropped} />}
         {tab === 'check' && <CheckOutput task={task} sandboxed={sandboxed} />}
       </div>
       {canDo('revise', task.status) && (
@@ -145,8 +145,12 @@ function Spoken({ latest }: { latest: LoggedActivity | undefined }) {
   return <p className="sr" role="status">{said && (said.kind === 'tool' ? `${VERB[said.tool ?? ''] ?? said.tool} ${said.file ?? said.text}` : said.text.slice(0, 300))}</p>;
 }
 
-function ActivityLog({ task, live }: { task: Task; live: LoggedActivity[] }) {
-  const { data, error } = useLoaded(task.id, () => api.activity(task.id));
+function ActivityLog({ task, live, dropped }: { task: Task; live: LoggedActivity[]; dropped: number }) {
+  // What was loaded and what has arrived since must meet. Once older arrivals are dropped, they are loaded again.
+  const { data: loaded, error } = useLoaded(`${task.id}:${dropped}`, () => api.activity(task.id));
+  const held = useRef(loaded);
+  if (loaded) held.current = loaded;
+  const data = held.current;
   const opened = useRef(live.at(-1)?.seq ?? 0);
   const items = useMemo(() => {
     const last = data?.at(-1)?.seq ?? 0;
