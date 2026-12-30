@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { AppEvent, Task } from '../shared/types.ts';
+import { duration, type AppEvent, type Task } from '../shared/types.ts';
 import { ClaudeAgent, claudeArgs, interpret } from '../server/agents/claude.ts';
 import { gitProblem, gitVersion, parseHunks } from '../server/git.ts';
 import { createServer, isTrusted } from '../server/http.ts';
@@ -106,6 +106,12 @@ test('old state changes are cleared from the log, while history and the latest c
   reopened.close();
   store.update(task.id, { note: 'next' });
   assert.equal(store.lastSeq(), last + 1);
+});
+
+test('time spent is written the way a person would say it', () => {
+  const said = (seconds: number): string => duration(seconds * 1000);
+  assert.deepEqual([0, 0.9, 42, 59.999, 60, 185, 3599, 3600, 4350, 90_000].map(said), ['0s', '0s', '42s', '59s', '1m 00s', '3m 05s', '59m 59s', '1h 00m', '1h 12m', '25h 00m']);
+  assert.equal(duration(-500), '0s', 'a clock that is a little behind never shows a negative time');
 });
 
 test('impossible status changes are refused', async (t) => {

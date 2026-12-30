@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { FORCE, canBoard, canDo, isActive, isConflicted, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
+import { FORCE, canBoard, canDo, duration, isActive, isConflicted, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
 import { api, useLoaded } from './api.ts';
 import { Changes, type Comment } from './Changes.tsx';
 import { VERB, iconOf } from './Overview.tsx';
-import { Delta, Icon, SEND_KEYS, STATUS, Signal, clock, lookOf, money, plural, sendWithEnter } from './parts.tsx';
+import { Delta, Icon, SEND_KEYS, STATUS, Signal, clock, lookOf, money, plural, sendWithEnter, useNow } from './parts.tsx';
 
 type Tab = 'changes' | 'activity' | 'check';
 interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; clashes: Clash[]; sandboxed: boolean; /** Whether this is approved for the next train. Null while one is running. */ boarded: boolean | null; onBoard(on: boolean): void; onBack(): void; onSelect(id: string): void }
@@ -17,6 +17,11 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, board
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState<'discard' | 'merge' | null>(null);
   const checkFailed = task.checkResult?.ok === false;
+  const now = useNow(isActive(task.status));
+  // A run ends when it reaches review or fails. Later dates, such as the merge, say nothing about how long the work took.
+  const took = task.startedAt === null ? null
+    : isActive(task.status) ? `for ${duration(now - task.startedAt)}`
+    : (task.status === 'review' || task.status === 'failed') && task.finishedAt !== null ? `Took ${duration(task.finishedAt - task.startedAt)}` : null;
 
   // Old comments point at lines that may no longer exist after a new version.
   useEffect(() => setComments([]), [task.head]);
@@ -54,8 +59,9 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, board
         <h1>{task.title}</h1>
         <Journey task={task} target={project.target} />
         <p className="facts">
-          <span className="state"><Signal task={task} />{STATUS[task.status]}</span>
+          <span className="state"><Signal task={task} />{STATUS[task.status]}{took?.startsWith('for') && <span className="timer"> {took}</span>}</span>
           <span>{task.agent === 'demo' ? 'Demo agent' : task.model}</span>
+          {took?.startsWith('Took') && <span>{took}</span>}
           {task.costUsd > 0 && <span>{money(task.costUsd)} so far</span>}
           {task.stats && task.stats.files > 0 && <span>{plural(task.stats.files, 'file')}</span>}
           {task.stats && task.stats.files > 0 && <Delta stats={task.stats} />}
