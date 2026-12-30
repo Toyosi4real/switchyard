@@ -50,14 +50,19 @@ export function useAppState(): { state: AppState | null; connected: boolean; fai
   useEffect(() => {
     let source: EventSource | null = null;
     let closed = false;
-    request<Snapshot>('/api/state').then((snapshot) => {
-      if (closed) return;
-      dispatch({ snapshot });
-      source = new EventSource(`/api/stream?after=${snapshot.seq}`);
-      source.onopen = () => setConnected(true);
-      source.onerror = () => setConnected(false);
-      source.onmessage = (m: MessageEvent<string>) => dispatch({ event: JSON.parse(m.data) as AppEvent });
-    }, (error: Error) => setFailed(error.message));
+    const load = (): void => {
+      request<Snapshot>('/api/state').then((snapshot) => {
+        if (closed) return;
+        dispatch({ snapshot });
+        source = new EventSource(`/api/stream?after=${snapshot.seq}&db=${snapshot.db}`);
+        source.onopen = () => setConnected(true);
+        source.onerror = () => setConnected(false);
+        source.onmessage = (m: MessageEvent<string>) => dispatch({ event: JSON.parse(m.data) as AppEvent });
+        // The server no longer has the log this page was following. Start again from what it has now.
+        source.addEventListener('reset', () => { source?.close(); load(); });
+      }, (error: Error) => setFailed(error.message));
+    };
+    load();
     return () => { closed = true; source?.close(); };
   }, []);
   return { state, connected, failed };

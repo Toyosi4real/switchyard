@@ -73,6 +73,8 @@ export interface Settings { maxParallel: number }
 
 export interface Snapshot {
   seq: number;
+  /** Which database this is. The event stream is asked for by the same name. */
+  db: string;
   projects: Project[];
   tasks: Task[];
   settings: Settings;

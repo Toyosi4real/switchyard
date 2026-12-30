@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { canMove, type Activity, type AppEvent, type LoggedActivity, type Project, type Settings, type Status, type Task, type Train } from '../shared/types.ts';
@@ -11,6 +12,8 @@ type Payload = AppEvent extends infer E ? (E extends AppEvent ? Omit<E, 'seq'> :
 export class Store {
   readonly #db: DatabaseSync;
   readonly #bus = new EventEmitter().setMaxListeners(0);
+  /** Names this database, so a browser can tell when it is following a different one. */
+  readonly id: string;
 
   constructor(file: string) {
     this.#db = new DatabaseSync(file);
@@ -21,6 +24,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT, type TEXT NOT NULL, body TEXT NOT NULL) STRICT;
       CREATE INDEX IF NOT EXISTS activity_by_task ON events (task_id, seq) WHERE type = 'activity';
     `);
+    const known = this.#one<string>('meta', 'id');
+    this.id = known ?? randomUUID();
+    if (!known) this.#db.prepare('INSERT INTO records VALUES (?, ?, ?)').run('meta', 'id', JSON.stringify(this.id));
   }
 
   close(): void { this.#db.close(); }
@@ -81,6 +87,9 @@ export class Store {
   }
 
   lastSeq(): number { return Number(this.#db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM events').get()!.n); }
+
+  /** False when `seq` is not a place in this log, as after the data folder was replaced while a browser stayed open. */
+  canReplay(seq: number): boolean { return seq <= this.lastSeq(); }
 
   /** Replays everything after `seq`, then follows live events with no gap and no repeats. */
   subscribe(seq: number, listener: (event: AppEvent) => void): () => void {

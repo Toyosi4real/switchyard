@@ -44,6 +44,10 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
     // A browser that reconnects says which event it saw last, and gets everything it missed.
     const after = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? 0) || 0;
+    // A page left open across a restart with a different data folder holds a place in a log that is gone.
+    // Following on from there would show old tasks for ever, so it is told to load everything again.
+    const db = url.searchParams.get('db');
+    if ((db !== null && db !== store.id) || !store.canReplay(after)) return void res.end('event: reset\ndata: {}\n\n');
     const stop = store.subscribe(after, (event) => res.write(`id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`));
     const beat = setInterval(() => res.write(': still here\n\n'), 20_000);
     res.on('close', () => { stop(); clearInterval(beat); });
@@ -53,7 +57,7 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
     const [kind, id, verb] = url.pathname.slice('/api/'.length).split('/');
     const route = `${req.method} ${kind}${id ? '/:id' : ''}${verb ? `/${verb}` : ''}`;
     switch (route) {
-      case 'GET state': return { seq: store.lastSeq(), projects: store.projects(), tasks: store.tasks(), settings: store.settings(), trains: store.trains(), claudeVersion, sandboxed: canSandbox } satisfies Snapshot;
+      case 'GET state': return { seq: store.lastSeq(), db: store.id, projects: store.projects(), tasks: store.tasks(), settings: store.settings(), trains: store.trains(), claudeVersion, sandboxed: canSandbox } satisfies Snapshot;
       case 'GET tasks/:id/activity': return store.activity(id!);
       case 'GET tasks/:id/diff': return await engine.diff(id!);
       case 'GET projects/:id/clashes': return await engine.clashes(id!);

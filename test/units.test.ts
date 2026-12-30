@@ -10,6 +10,7 @@ import { ClaudeAgent, claudeArgs, interpret } from '../server/agents/claude.ts';
 import { gitProblem, gitVersion, parseHunks } from '../server/git.ts';
 import { createServer, isTrusted } from '../server/http.ts';
 import { isOurProcess, runCheck } from '../server/process.ts';
+import { Store } from '../server/store.ts';
 import { git, hang, setup, write } from './helpers.ts';
 
 test('parses diffs, including lines that look like headers', () => {
@@ -164,6 +165,26 @@ test('serves the API and nothing outside its folder', async (t) => {
   const stream = await fetch(`${base}/api/stream?after=0`);
   const first = new TextDecoder().decode((await stream.body!.getReader().read()).value);
   assert.match(first, /^id: 1\ndata: \{"type":"project"/);
+});
+
+test('a page that was following a different database is told to load everything again', async (t) => {
+  const { root, store, engine, add } = await setup(t);
+  const server = createServer({ store, engine, staticDir: path.join(root, 'dist'), claudeVersion: null });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const start = async (query: string, headers: Record<string, string> = {}): Promise<string> => new TextDecoder().decode((await (await fetch(`${base}/api/stream?${query}`, { headers })).body!.getReader().read()).value);
+  const { db, seq } = await (await fetch(`${base}/api/state`)).json() as { db: string; seq: number };
+  assert.equal(db, store.id);
+  const reopened = new Store(path.join(root, 'data/db.sqlite'));
+  assert.equal(reopened.id, db, 'the name is kept across restarts');
+  reopened.close();
+
+  add(hang);
+  assert.match(await start(`after=${seq}&db=${db}`), /^id: \d+\ndata: \{"type":"task"/, 'the usual case just carries on');
+  assert.equal(await start(`after=${seq}&db=another`), 'event: reset\ndata: {}\n\n');
+  assert.equal(await start(`after=${seq + 1000}&db=${db}`), 'event: reset\ndata: {}\n\n');
+  assert.equal(await start(`after=0&db=${db}`, { 'last-event-id': String(seq + 1000) }), 'event: reset\ndata: {}\n\n', 'a browser that reconnects names its place in a header');
 });
 
 test('says how to build the interface when it has not been built', async (t) => {
