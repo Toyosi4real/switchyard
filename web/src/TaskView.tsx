@@ -3,7 +3,7 @@ import { FORCE, canBoard, canDo, duration, isActive, isConflicted, type Action, 
 import { api, useLoaded } from './api.ts';
 import { Changes, type Comment } from './Changes.tsx';
 import { VERB, iconOf } from './Overview.tsx';
-import { Delta, Icon, SEND_KEYS, STATUS, Signal, clock, lookOf, money, plural, sendWithEnter, useNow } from './parts.tsx';
+import { Delta, Icon, SEND_KEYS, Signal, clock, lookOf, money, plural, sendWithEnter, stateOf, useNow } from './parts.tsx';
 
 type Tab = 'changes' | 'activity' | 'check';
 interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; clashes: Clash[]; sandboxed: boolean; /** Whether this is approved for the next train. Null while one is running. */ boarded: boolean | null; onBoard(on: boolean): void; onBack(): void; onSelect(id: string): void }
@@ -69,7 +69,7 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, board
         <h1>{task.title}</h1>
         <Journey task={task} target={project.target} />
         <p className="facts">
-          <span className="state"><Signal task={task} />{STATUS[task.status]}{took?.startsWith('for') && <span className="timer"> {took}</span>}</span>
+          <span className="state"><Signal task={task} />{stateOf(task)}{took?.startsWith('for') && <span className="timer"> {took}</span>}</span>
           <span>{task.agent === 'demo' ? 'Demo agent' : task.model}</span>
           {took?.startsWith('Took') && <span>{took}</span>}
           {task.costUsd > 0 && <span>{money(task.costUsd)} so far</span>}

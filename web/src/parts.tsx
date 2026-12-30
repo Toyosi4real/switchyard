@@ -22,6 +22,10 @@ export const STATUS: Record<Status, string> = {
   merged: 'Merged', failed: 'Failed', interrupted: 'Interrupted', cancelled: 'Stopped', discarded: 'Discarded',
 };
 
+/** A change waiting for review is only "ready" if it could be merged as it is. */
+export const stateOf = (task: Pick<Task, 'status' | 'checkResult' | 'note'>): string =>
+  task.status !== 'review' ? STATUS[task.status] : isConflicted(task) ? 'Conflict to resolve' : task.checkResult?.ok === false ? 'Check failed' : STATUS.review;
+
 export type Look = 'busy' | 'bad' | 'ready' | 'done' | 'paused' | 'idle';
 export const lookOf = ({ status, checkResult, note }: Pick<Task, 'status' | 'checkResult' | 'note'>): Look =>
   status === 'running' || status === 'checking' || status === 'merging' ? 'busy'

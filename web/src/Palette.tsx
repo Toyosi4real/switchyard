@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent } from 'react';
 import type { Task } from '../../shared/types.ts';
-import { Dialog, Icon, STATUS, Signal, type IconName } from './parts.tsx';
+import { Dialog, Icon, Signal, stateOf, type IconName } from './parts.tsx';
 
 export interface Command { name: string; icon: IconName; run(): void }
 
@@ -11,7 +11,7 @@ export function Palette({ tasks, commands, onSelect, onClose }: { tasks: Task[];
   const has = (text: string): boolean => query.toLowerCase().split(/\s+/).every((w) => text.toLowerCase().includes(w));
   const rows = [
     ...commands.filter((c) => has(c.name)).map((c) => ({ key: c.name, icon: <Icon name={c.icon} />, name: c.name, hint: '', run: c.run })),
-    ...tasks.filter((t) => has(`${t.title} ${STATUS[t.status]}`)).reverse().slice(0, 30).map((t) => ({ key: t.id, icon: <Signal task={t} />, name: t.title, hint: STATUS[t.status], run: () => onSelect(t.id) })),
+    ...tasks.filter((t) => has(`${t.title} ${stateOf(t)}`)).reverse().slice(0, 30).map((t) => ({ key: t.id, icon: <Signal task={t} />, name: t.title, hint: stateOf(t), run: () => onSelect(t.id) })),
   ];
   const run = (i: number): void => { const row = rows[i]; if (row) { onClose(); row.run(); } };
   const keys = (e: KeyboardEvent): void => {
