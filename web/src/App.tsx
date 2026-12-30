@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { canBoard, isConflicted, type Project, type Task } from '../../shared/types.ts';
 import { api, useAppState, useLoaded, useRoute, type AppState } from './api.ts';
 import { NewTaskDialog, ProjectDialog, ProjectSettingsDialog, RemoveProjectDialog } from './Dialogs.tsx';
+import { useNews } from './news.ts';
 import { Overview } from './Overview.tsx';
 import { Palette } from './Palette.tsx';
 import { Icon, Mark, Signal, money } from './parts.tsx';
@@ -69,6 +70,8 @@ function Workspace({ state }: { state: AppState }) {
   const route = useRoute();
   const [dialog, setDialog] = useState<'task' | 'project' | 'settings' | 'remove' | 'search' | null>(null);
   const [error, setError] = useState('');
+  const [said, setSaid] = useState('');
+  useNews(state, (news) => setSaid(news.map((n) => `${n.title}: ${n.text}`).join('. ')));
   const project = state.projects.find((p) => route.project !== '' && p.id.startsWith(route.project)) ?? state.projects.at(-1)!;
   const tasks = useMemo(() => state.tasks.filter((t) => t.projectId === project.id), [state.tasks, project.id]);
   const selected = tasks.find((t) => route.task !== '' && t.id.startsWith(route.task)) ?? null;
@@ -106,6 +109,7 @@ function Workspace({ state }: { state: AppState }) {
   const { maxParallel } = state.settings;
   return (
     <div className={selected ? 'app has-selection' : 'app'}>
+      <p className="sr" role="status" id="news">{said}</p>
       <aside>
         <div className="brand"><Mark /><strong>Switchyard</strong><button className="icon-button" aria-label="New task" onClick={() => setDialog('task')}><Icon name="plus" /></button></div>
         <label className="project"><span className="sr">Project</span>

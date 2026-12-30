@@ -5,12 +5,13 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { duration, type AppEvent, type Task } from '../shared/types.ts';
+import { conflictNote, duration, type AppEvent, type Task, type Train } from '../shared/types.ts';
 import { ClaudeAgent, claudeArgs, interpret } from '../server/agents/claude.ts';
 import { gitProblem, gitVersion, parseHunks } from '../server/git.ts';
 import { createServer, isTrusted } from '../server/http.ts';
 import { isOurProcess, runCheck } from '../server/process.ts';
 import { Store } from '../server/store.ts';
+import { newsBetween } from '../web/src/news.ts';
 import { git, hang, setup, write } from './helpers.ts';
 
 test('parses diffs, including lines that look like headers', () => {
@@ -113,6 +114,21 @@ test('time spent is written the way a person would say it', () => {
   const said = (seconds: number): string => duration(seconds * 1000);
   assert.deepEqual([0, 0.9, 42, 59.999, 60, 185, 3599, 3600, 4350, 90_000].map(said), ['0s', '0s', '42s', '59s', '1m 00s', '3m 05s', '59m 59s', '1h 00m', '1h 12m', '25h 00m']);
   assert.equal(duration(-500), '0s', 'a clock that is a little behind never shows a negative time');
+});
+
+test('news is what changed while nobody was looking, not what they did themselves', () => {
+  const project = { id: 'p', name: 'shop', path: '/shop', target: 'main' };
+  const task = (over: Partial<Task>): Task => ({ id: 't', projectId: 'p', title: 'Fix it', status: 'running', note: '', checkResult: null, ...over }) as Task;
+  const train = (over: Partial<Train>): Train => ({ id: 'r', projectId: 'p', target: 'main', status: 'running', cars: [{ taskId: 't', title: 'Fix it', state: 'merged', reason: '' }, { taskId: 'u', title: 'Break it', state: 'held', reason: '' }], ...over }) as Train;
+  const news = (from: Task[], to: Task[], trains: [Train[], Train[]] = [[], []]): string[] => newsBetween({ projects: [project], tasks: from, trains: trains[0] }, { projects: [project], tasks: to, trains: trains[1] }).map((n) => `${n.title}: ${n.text}`);
+  assert.deepEqual(news([task({})], [task({ status: 'review' })]), ['Fix it: Ready for review (shop)']);
+  assert.deepEqual(news([task({ status: 'checking' })], [task({ status: 'review', checkResult: { ok: false, output: '', ms: 1, where: 'branch' } })]), ['Fix it: Finished, but its check failed (shop)']);
+  assert.deepEqual(news([task({})], [task({ status: 'review', note: conflictNote('main', ['a.txt']) })]), ['Fix it: Finished, but it conflicts with your branch (shop)']);
+  assert.deepEqual(news([task({})], [task({ status: 'failed', note: 'Out of money' })]), ['Fix it: Stopped early: Out of money (shop)']);
+  for (const [from, to] of [['running', 'cancelled'], ['merging', 'review'], ['review', 'review'], ['queued', 'running'], ['running', 'checking']] as const) assert.deepEqual(news([task({ status: from })], [task({ status: to })]), [], `${from} to ${to}`);
+  assert.deepEqual(news([], [task({ status: 'review' })]), [], 'work that was there already is not news');
+  assert.deepEqual(news([], [], [[train({})], [train({ status: 'arrived' })]]), ['The merge train arrived: 1 merged into main, 1 back with you (shop)']);
+  assert.deepEqual(news([], [], [[train({})], [train({ status: 'stopped' })]]), []);
 });
 
 test('impossible status changes are refused', async (t) => {

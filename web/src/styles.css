@@ -28,7 +28,7 @@ h1, h2, p, ul, ol, dl, dd, figure, fieldset { margin: 0; padding: 0; border: 0; 
 h1 { font-weight: 600; letter-spacing: -.028em; line-height: 1.08; text-wrap: balance; }
 ins, del { text-decoration: none; } ins, .good { color: var(--green-ink); } del, .bad { color: var(--red-ink); } .warn { color: var(--amber-ink); }
 code, pre, kbd { font-family: var(--mono); font-size: 13px; font-variant-ligatures: none; } small { font-size: 13px; }
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.sr { position: absolute; margin: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .quiet { color: var(--soft); } .pad { padding: 28px 36px; } .error { color: var(--red-ink); } .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .icon { width: 16px; height: 16px; flex: none; }
 .mark { width: 28px; height: 28px; flex: none; }

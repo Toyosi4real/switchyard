@@ -106,3 +106,15 @@ test('a screen reader hears what the agent does, but not the whole history', opt
   await page.until(`${spoken} === 'Edited four.ts'`);
   assert.deepEqual(page.errors, []);
 });
+
+test('a finished task is announced wherever the person is in the app', options, async (t) => {
+  const s = await setup(t);
+  const other = s.add(hang);
+  let finish = (): void => {};
+  const task = s.add(async (c) => { await new Promise<void>((resolve) => { finish = resolve; }); await write('a.txt', 'x\n')(c); }, { title: 'Fix the login' });
+  await s.started(task.id);
+  const page = await openPage(t, s, `#/${other.projectId.slice(0, 8)}/${other.id.slice(0, 8)}`);
+  finish();
+  await page.until(`document.getElementById('news').textContent === 'Fix the login: Ready for review (repo)'`);
+  assert.deepEqual(page.errors, []);
+});
