@@ -204,7 +204,8 @@ export class Engine {
 
   async #run(id: string, signal: AbortSignal): Promise<void> {
     const store = this.#store;
-    let task = store.update(id, { status: 'running', note: '', startedAt: Date.now(), finishedAt: null, checkResult: null });
+    const { recheck = false } = store.task(id)!;
+    let task = store.update(id, { status: 'running', note: '', startedAt: Date.now(), finishedAt: null, checkResult: null, recheck: false });
     const stopped = (): boolean => {
       if (!signal.aborted) return false;
       // `cancel` has already changed the status. Otherwise we are shutting down.
@@ -221,9 +222,9 @@ export class Engine {
       if (stopped()) return;
 
       // Stopped or closed during the check, with the agent's work already committed: paying for another run would change nothing.
-      const finished = task.head !== '' && !task.followUp && task.resolving.length === 0 && task.check !== '' && (task.stats?.files ?? 0) > 0 && await tree.isCleanAt(task.head);
+      const finished = recheck || task.head !== '' && !task.followUp && task.resolving.length === 0 && task.check !== '' && (task.stats?.files ?? 0) > 0 && await tree.isCleanAt(task.head);
       if (finished) {
-        store.log({ taskId: id, kind: 'system', text: 'The work was already finished, so only the check is run again' });
+        store.log({ taskId: id, kind: 'system', text: recheck ? 'Running the check again on the same work' : 'The work was already finished, so only the check is run again' });
       } else {
         const resume = task.runs > 0;
         const prompt = task.followUp || (resume ? 'You were interrupted. Check the current state of the files, then finish the task.' : task.prompt);
@@ -305,6 +306,12 @@ export class Engine {
       case 'revise':
         if (!message.trim()) throw new UserError('Say what should change');
         this.#store.update(id, { status: 'queued', note: '', followUp: message.trim() });
+        return this.pump();
+      case 'recheck':
+        // For a check that failed for no fault of the change: a test that sometimes fails, or a tool that was missing.
+        if (!task.check) throw new UserError('This task has no check to run');
+        if (task.checkResult?.where === 'merged') throw new UserError('The check failed on the merged result, and running it on this change alone would not show that. Bring in the other work instead.');
+        this.#store.update(id, { status: 'queued', note: '', recheck: true });
         return this.pump();
       case 'discard': {
         this.#store.update(id, { status: 'discarded', note: '' });

@@ -8,7 +8,7 @@ import { canSandbox } from './process.ts';
 import type { Store } from './store.ts';
 
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
-const ACTIONS: readonly string[] = ['cancel', 'retry', 'revise', 'approve', 'resolve', 'discard'] satisfies Action[];
+const ACTIONS: readonly string[] = ['cancel', 'retry', 'revise', 'recheck', 'approve', 'resolve', 'discard'] satisfies Action[];
 const MAX_BODY = 1_000_000;
 
 export interface ServerOptions { store: Store; engine: Engine; staticDir: string; claudeVersion: string | null }

@@ -202,6 +202,7 @@ test('catches two changes that pass alone but break together', async (t) => {
   assert.match(store.task(y.id)!.note, /works alone/);
   assert.equal(store.task(y.id)!.checkResult!.where, 'merged');
   await assert.rejects(fs.access(path.join(repo, 'y.txt')));
+  await assert.rejects(engine.act(y.id, 'recheck'), /on this change alone would not show that/, 'alone it would pass, and look ready');
   assert.equal(git(repo, 'worktree', 'list').split('\n').length, 2);
 });
 
@@ -340,6 +341,28 @@ test('removing the sample project deletes the sample itself', async (t) => {
   await assert.rejects(fs.access(sample.path));
   assert.deepEqual(await fs.readdir(path.join(dataDir, 'samples')), []);
   assert.equal(store.projects().length, 1, 'the other project is untouched');
+});
+
+test('a failed check can be run again without starting the agent', async (t) => {
+  const { root, repo, engine, store, agent, add, until } = await setup(t);
+  const fixed = path.join(root, 'fixed');
+  // The check also leaves a file behind, as a coverage report would, which must not be mistaken for unfinished work.
+  const task = add(write('a.txt', 'done\n'), { check: `touch report.txt; test -f ${fixed}` });
+  const first = await until(task.id, 'review');
+  assert.equal(first.checkResult!.ok, false);
+  await fs.writeFile(fixed, '');
+  await engine.act(task.id, 'recheck');
+  const second = await until(task.id, 'review', 'failed');
+  assert.equal(second.checkResult?.ok, true, second.note);
+  assert.deepEqual([agent.prompts.length, second.runs, second.costUsd, second.head], [1, 1, 0.01, first.head]);
+  assert.match(store.activity(task.id).map((a) => a.text).join('\n'), /Running the check again on the same work\nThe check passed/);
+  await engine.act(task.id, 'approve');
+  assert.equal(await read(repo, 'a.txt'), 'done\n');
+
+  const plain = add(write('b.txt', 'x\n'));
+  await until(plain.id, 'review');
+  await assert.rejects(engine.act(plain.id, 'recheck'), /no check to run/);
+  assert.equal(store.task(plain.id)!.status, 'review');
 });
 
 test('no changes and thrown errors both end in a clear failure', async (t) => {

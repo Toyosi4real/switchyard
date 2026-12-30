@@ -44,6 +44,7 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, board
       await api.act(task.id, action, text);
       if (action === 'revise') { setMessage(''); setComments([]); }
       if (action === 'revise' || action === 'resolve' || action === 'retry') setChosen(null);
+      if (action === 'recheck') setChosen('check');
     } catch (e) { setError((e as Error).message); }
     setBusy(null);
   };
@@ -87,6 +88,7 @@ export function TaskView({ task, project, tasks, live, clashes, sandboxed, board
           {canDo('approve', task.status) && !conflicted && !checkFailed && <button className="primary" disabled={busy !== null} onClick={() => act('approve')}><Icon name="merge" />{busy === 'approve' ? 'Merging...' : `Merge into ${project.target}`}</button>}
           {canBoard(task) && !conflicted && boarded !== null && <button aria-pressed={boarded} disabled={busy !== null} onClick={() => onBoard(!boarded)}>{boarded && <Icon name="done" />}{boarded ? 'Approved for the train' : 'Approve for the train'}</button>}
           {canDo('resolve', task.status) && outgrown && <button className="primary" disabled={busy !== null} onClick={() => act('resolve')}>Bring in {project.target} and ask the agent to fix it</button>}
+          {canDo('recheck', task.status) && checkFailed && !outgrown && confirming === null && <button disabled={busy !== null} onClick={() => act('recheck')}>Run the check again</button>}
           {canDo('approve', task.status) && !conflicted && checkFailed && (confirming === 'merge'
             ? <span className="confirm">The check failed. Merge it into {project.target} regardless? <button className="danger" onClick={() => act('approve', FORCE)}>Merge anyway</button><button onClick={() => setConfirming(null)}>Go back</button></span>
             : <button disabled={busy !== null} onClick={() => setConfirming('merge')}>Merge anyway...</button>)}

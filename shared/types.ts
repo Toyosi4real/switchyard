@@ -36,6 +36,8 @@ export interface Task {
   sessionId: string;
   /** What to tell the agent on its next run. Empty on the first run. */
   followUp: string;
+  /** The person asked for the check alone to be run again. The agent is not started. */
+  recheck?: boolean;
   /** Files that held conflict markers when the agent was asked to resolve them. */
   resolving: string[];
   pid: number | null;
@@ -138,7 +140,7 @@ export const canBoard = (task: Pick<Task, 'status' | 'checkResult' | 'head' | 'n
 
 export interface NewTask { projectId: string; title: string; prompt: string; agent: AgentKind; model: string; check: string; budgetUsd: number }
 
-export type Action = 'cancel' | 'retry' | 'revise' | 'approve' | 'resolve' | 'discard';
+export type Action = 'cancel' | 'retry' | 'revise' | 'recheck' | 'approve' | 'resolve' | 'discard';
 
 /** Sent with `approve` when the person has seen that the check failed and wants to merge regardless. */
 export const FORCE = 'merge-anyway';
@@ -147,6 +149,7 @@ const ALLOWED: Record<Action, readonly Status[]> = {
   cancel: ['queued', 'running', 'checking'],
   retry: ['failed', 'interrupted', 'cancelled'],
   revise: ['review', 'failed'],
+  recheck: ['review'],
   approve: ['review'],
   resolve: ['review'],
   discard: ['review', 'failed', 'interrupted', 'cancelled'],
