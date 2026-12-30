@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { DemoAgent } from '../server/agents/demo.ts';
 import { Engine } from '../server/engine.ts';
 import { browserPath, openPage } from './browser.ts';
-import { hang, setup, write } from './helpers.ts';
+import { git, hang, setup, write } from './helpers.ts';
 
 const options = { skip: browserPath ? false : 'no Chrome or Chromium found; set CHROME_PATH to one', timeout: 60_000 };
 
@@ -213,5 +213,19 @@ test('a half-written task is still there after its dialog was closed, until it i
   assert.deepEqual(s.store.tasks().map((x) => [x.title, x.prompt]), [['Fix the login', 'It loops for ever']]);
   await page.click('New task');
   await page.until(`${values} === '|'`);
+  assert.deepEqual(page.errors, []);
+});
+
+test('coming back to the page after committing elsewhere shows what no longer fits', options, async (t) => {
+  const s = await setup(t);
+  const task = s.add(write('a.txt', 'theirs\n'));
+  await s.until(task.id, 'review');
+  const page = await openPage(t, s);
+  await page.see('1 change ready for you');
+  await fs.writeFile(path.join(s.repo, 'a.txt'), 'mine\n');
+  git(s.repo, 'commit', '-qam', 'mine');
+  await page.run(`dispatchEvent(new Event('focus'))`);
+  await page.see('1 change held back for you');
+  await page.see('Conflicts with main');
   assert.deepEqual(page.errors, []);
 });

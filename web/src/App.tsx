@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { canBoard, isConflicted, type Project, type Task } from '../../shared/types.ts';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { canBoard, isConflicted, type Clash, type Project, type Task } from '../../shared/types.ts';
 import { api, useAppState, useLoaded, useRoute, type AppState } from './api.ts';
 import { NewTaskDialog, ProjectDialog, ProjectSettingsDialog, RemoveProjectDialog } from './Dialogs.tsx';
 import { notify, setNotices, useNews, wantsNotices } from './news.ts';
@@ -83,8 +83,19 @@ function Workspace({ state }: { state: AppState }) {
   const taskId = selected?.id ?? null;
   const setTaskId = (id: string | null): void => route.go(project.id, id);
 
-  const reviewKey = tasks.filter((t) => t.status === 'review').map((t) => t.head).join();
-  const { data: clashes } = useLoaded(`${project.id}:${reviewKey}`, () => api.clashes(project.id));
+  // The branch can also move outside Switchyard, by a commit or a pull in the terminal. Coming back from there asks again.
+  const [visits, setVisits] = useState(0);
+  useEffect(() => {
+    const visit = (): void => setVisits((n) => n + 1);
+    addEventListener('focus', visit);
+    return () => removeEventListener('focus', visit);
+  }, []);
+  const inReview = tasks.filter((t) => t.status === 'review');
+  const { data: found } = useLoaded(`${project.id}:${inReview.map((t) => t.head).join()}:${visits}`, () => api.clashes(project.id));
+  // The last answer stands until the next one is here, for the pairs it is still about, so that the marks do not blink.
+  const predicted = useRef<{ project: string; clashes: Clash[] }>(undefined);
+  if (found) predicted.current = { project: project.id, clashes: found };
+  const clashes = predicted.current?.project === project.id ? predicted.current.clashes.filter((c) => [c.a, c.b].every((id) => inReview.some((t) => t.id === id))) : null;
 
   // Approvals for the next train. One that can no longer travel drops out by itself.
   const [approved, setApproved] = useState<string[]>([]);
