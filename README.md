@@ -4,7 +4,7 @@ Run several coding agents on one repository at once, watch them work, and merge 
 
 ![Switchyard's overview: each task is drawn as a track that leaves the main line and joins it again when merged, with two tasks marked as clashing](docs/overview.jpg)
 
-Each task gets its own agent, branch and working copy. When an agent finishes, Switchyard runs your check command and shows you the diff. You can comment on lines and send them back, merge, or discard.
+Each task gets its own agent, branch and working copy. When an agent finishes, Switchyard runs your check command and shows you the diff. You can comment on lines and send them back, merge, or discard. To run a change yourself first, copy the command on its page into a terminal in your folder. `git switch -` brings you back.
 
 - **The whole yard at a glance.** Every task is a track that leaves your branch and joins it again once merged.
 - **Live progress.** See each file an agent reads and edits as it happens, and its changes so far, also when it stopped halfway.

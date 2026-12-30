@@ -76,6 +76,7 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
           {task.costUsd > 0 && <span>{money(task.costUsd)} so far</span>}
           {task.stats && task.stats.files > 0 && <span>{plural(task.stats.files, 'file')}</span>}
           {task.stats && task.stats.files > 0 && <Delta stats={task.stats} />}
+          {task.head && task.status !== 'merged' && task.status !== 'discarded' && <TryIt branch={task.branch} />}
         </p>
         {task.note && <p className={task.status === 'review' || task.status === 'failed' ? 'note warn' : 'note'}>{task.note}</p>}
         {clashes.length > 0 && !conflicted && (
@@ -123,6 +124,16 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
       )}
     </main>
   );
+}
+
+/** Some changes have to be run to be judged. The branch is checked out in the agent's copy, so Git lets nobody else switch to it directly. */
+function TryIt({ branch }: { branch: string }) {
+  const command = `git switch --detach ${branch}`;
+  const [state, setState] = useState<'idle' | 'copied' | 'blocked'>('idle');
+  const copy = () => navigator.clipboard.writeText(command).then(() => { setState('copied'); setTimeout(() => setState('idle'), 2000); }, () => setState('blocked'));
+  return state === 'blocked'
+    ? <code>{command}</code>
+    : <button className="link" title={`Copies: ${command}`} onClick={copy}><span role="status">{state === 'copied' ? 'Copied. Run it in your folder' : 'Copy the command to try it yourself'}</span></button>;
 }
 
 /** Where this task is on its way back to the main line. */

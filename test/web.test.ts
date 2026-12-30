@@ -245,3 +245,21 @@ test('work that waits in another project is not out of sight', options, async (t
   assert.equal(task.projectId, other.id);
   assert.deepEqual(page.errors, []);
 });
+
+test('the command to try a change is copied, and works in the folder of the person', options, async (t) => {
+  const s = await setup(t);
+  const task = s.add(write('a.txt', 'theirs\n'));
+  await s.until(task.id, 'review');
+  const page = await openPage(t, s, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
+  await page.run(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.copied = text; } } }); null`);
+  await page.click('Copy the command to try it yourself');
+  await page.see('Copied. Run it in your folder');
+  const [program, ...args] = (await page.run<string>('copied')).split(' ');
+  assert.equal(program, 'git');
+  git(s.repo, ...args);
+  assert.equal(await fs.readFile(path.join(s.repo, 'a.txt'), 'utf8'), 'theirs\n');
+  git(s.repo, 'switch', '-q', '-');
+  await page.click('Merge into main');
+  await s.until(task.id, 'merged');
+  assert.deepEqual(page.errors, []);
+});
