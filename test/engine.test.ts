@@ -297,6 +297,20 @@ test('review comments continue the same conversation', async (t) => {
   assert.equal(second.costUsd, 0.02);
 });
 
+test('a message sent to an agent that never started does not replace the instructions', async (t) => {
+  const { store, dataDir, agent, project, until } = await setup(t);
+  const missing = { run: async () => ({ ok: false, costUsd: 0, error: 'Claude Code is not installed' }) };
+  const engine = new Engine({ store, dataDir, agents: { claude: missing, demo: agent } });
+  t.after(() => engine.shutdown());
+  agent.behaviour.late = write('a.txt', 'x\n');
+  const task = engine.addTask({ projectId: project.id, title: 'Late', prompt: 'Add the login page', agent: 'claude', model: 'late', check: '', budgetUsd: 1 });
+  assert.equal((await until(task.id, 'failed')).runs, 0);
+  store.update(task.id, { agent: 'demo' }); // it was installed meanwhile
+  await engine.act(task.id, 'revise', 'Keep the old address working');
+  await until(task.id, 'review');
+  assert.deepEqual(agent.prompts, [{ prompt: 'Add the login page\n\nKeep the old address working', resume: false }]);
+});
+
 test('cancel, continue and discard', async (t) => {
   const { repo, engine, agent, add, started } = await setup(t);
   const task = add(hang);

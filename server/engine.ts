@@ -237,7 +237,8 @@ export class Engine {
         store.log({ taskId: id, kind: 'system', text: recheck ? 'Running the check again on the same work' : 'The work was already finished, so only the check is run again' });
       } else {
         const resume = task.runs > 0;
-        const prompt = task.followUp || (resume ? 'You were interrupted. Check the current state of the files, then finish the task.' : task.prompt);
+        // An agent that never got going, because it was not installed or not signed in, has yet to hear what the task is.
+        const prompt = resume ? task.followUp || 'You were interrupted. Check the current state of the files, then finish the task.' : [task.prompt, task.followUp].filter(Boolean).join('\n\n');
         if (resume) store.log({ taskId: id, kind: 'you', text: prompt });
         else task = store.update(id, { sessionId: randomUUID() }); // an earlier start may have used up the old one
         // A run counts once the agent has said or done something: only then is there a conversation to resume.
