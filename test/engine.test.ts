@@ -122,6 +122,20 @@ test('merges into a branch that is not checked out', async (t) => {
   assert.equal(await read(repo, 'a.txt'), 'one\ntwo\nthree\n');
 });
 
+test('merges into a branch that shares its name with a tag', async (t) => {
+  const { repo, engine, store, add, until } = await setup(t);
+  // Git reads a bare name as the tag first, so the branch must always be named in full.
+  git(repo, 'tag', 'main');
+  await fs.writeFile(path.join(repo, 'b.txt'), 'later\n');
+  git(repo, 'commit', '-qam', 'later');
+  const task = add(write('a.txt', 'agent\n'));
+  await until(task.id, 'review');
+  await engine.act(task.id, 'approve');
+  assert.equal(store.task(task.id)!.note, '');
+  assert.equal(store.task(task.id)!.status, 'merged');
+  assert.equal(await read(repo, 'a.txt'), 'agent\n');
+});
+
 test('predicts clashes, refuses the second merge, and lets the agent resolve it', async (t) => {
   const { repo, engine, store, agent, add, until } = await setup(t);
   const a = add(write('a.txt', 'one\nA\nthree\n'));
@@ -278,6 +292,8 @@ test('after a crash during a merge, asks Git whether it landed', async (t) => {
   const lost = add(write('b.txt', 'lost\n'));
   const { head } = await until(landed.id, 'review');
   const unmerged = (await until(lost.id, 'review')).head;
+  // A tag of the same name must not be mistaken for the branch.
+  git(repo, 'tag', 'main');
   // The branch moved, but the crash came before the task was marked as merged.
   git(repo, 'merge', '-q', '--no-ff', '-m', 'merge', head);
   store.update(landed.id, { status: 'merging', mergeCommit: git(repo, 'rev-parse', 'HEAD') });

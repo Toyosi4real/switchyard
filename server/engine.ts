@@ -82,7 +82,7 @@ export class Engine {
 
   async #settleMerge(task: Task): Promise<void> {
     const { project, repo } = await this.#open(task);
-    const landed = task.mergeCommit !== '' && await repo.mergeBase(project.target, task.mergeCommit) === task.mergeCommit;
+    const landed = task.mergeCommit !== '' && await repo.mergeBase(`refs/heads/${project.target}`, task.mergeCommit) === task.mergeCommit;
     if (!landed) throw new GitError('Not merged');
     this.#store.update(task.id, { status: 'merged', note: '', finishedAt: Date.now() });
     await repo.removeWorktree(task.worktree, task.branch);

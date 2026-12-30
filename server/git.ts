@@ -142,7 +142,7 @@ export class Repo {
       await git(['update-ref', `refs/heads/${branch}`, to, from], this.path).catch(() => { throw new GitError(`${branch} moved while this was being merged. ${again[0]!.toUpperCase()}${again.slice(1)}.`); });
       return;
     }
-    if (await this.resolve(branch) !== from) throw new GitError(`${branch} moved while this was being merged. ${again[0]!.toUpperCase()}${again.slice(1)}.`);
+    if (await this.resolve(`refs/heads/${branch}`) !== from) throw new GitError(`${branch} moved while this was being merged. ${again[0]!.toUpperCase()}${again.slice(1)}.`);
     await git(['merge', '--ff-only', '--quiet', to], holder);
   }
 
