@@ -77,6 +77,7 @@ An agent's output is treated as untrusted.
 - Checks are only sandboxed on macOS. Elsewhere they run with your permissions, and the app says so. Linux is untested.
 - Agents cannot run commands, so they learn about a failing check only when you send it back to them.
 - The check cannot use the network, so tests that need it will fail.
+- A check is stopped after five minutes and counted as failed. `SWITCHYARD_CHECK_MINUTES` raises that.
 - An agent is confined by Claude Code's own restricted mode, not by the sandbox used for checks.
 - The cost of a run you stop is not reported by Claude Code, so it is missing from the total until the task continues.
 - There is no sign-in. It is built for one person on one computer.
@@ -100,6 +101,6 @@ node --test test/units.test.ts   # one test file
 | `shared/types.ts` | types and allowed status changes, used by both sides |
 | `web/src/` | the interface |
 
-`SWITCHYARD_HOME` changes where data is kept (default `~/.switchyard`) and `PORT` changes the port.
+`SWITCHYARD_HOME` changes where data is kept (default `~/.switchyard`), `PORT` changes the port, and `SWITCHYARD_CHECK_MINUTES` changes how long a check may run before it is stopped (default 5).
 
 MIT licence.

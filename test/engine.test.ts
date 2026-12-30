@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Engine } from '../server/engine.ts';
+import { Engine, checkMinutes } from '../server/engine.ts';
 import { Repo } from '../server/git.ts';
 import { FORCE } from '../shared/types.ts';
 import { canSandbox } from '../server/process.ts';
@@ -363,6 +363,21 @@ test('a failed check can be run again without starting the agent', async (t) => 
   await until(plain.id, 'review');
   await assert.rejects(engine.act(plain.id, 'recheck'), /no check to run/);
   assert.equal(store.task(plain.id)!.status, 'review');
+});
+
+test('a check that runs too long is stopped, and the limit can be changed', async (t) => {
+  const { store, dataDir, agent, project, until } = await setup(t);
+  const hurried = new Engine({ store, dataDir, agents: { claude: agent, demo: agent }, checkMinutes: 0.005 });
+  t.after(() => hurried.shutdown());
+  agent.behaviour.slow = write('a.txt', 'x\n');
+  const task = hurried.addTask({ projectId: project.id, title: 'Slow check', prompt: 'do it', agent: 'demo', model: 'slow', check: 'echo started; sleep 20', budgetUsd: 1 });
+  const done = await until(task.id, 'review');
+  assert.equal(done.checkResult!.ok, false);
+  assert.match(done.checkResult!.output, /^started\nStopped after 0 seconds\. To allow more time, start Switchyard with SWITCHYARD_CHECK_MINUTES/);
+  assert.ok(done.checkResult!.ms < 5000);
+
+  assert.deepEqual([undefined, '', ' ', '1', '12.5', '240'].map(checkMinutes), [5, 5, 5, 1, 12.5, 240]);
+  for (const bad of ['0', '0.5', '241', '-3', 'ten', 'Infinity']) assert.throws(() => checkMinutes(bad), /must be a number from 1 to 240, not "/, bad);
 });
 
 test('no changes and thrown errors both end in a clear failure', async (t) => {

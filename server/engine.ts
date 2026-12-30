@@ -15,15 +15,24 @@ export class UserError extends Error {}
 
 // Trimmed after shortening, because the cut can land just after a hyphen.
 const slug = (title: string): string => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 40).replace(/-$/, '') || 'task';
-const CHECK_TIMEOUT_MS = 5 * 60_000;
+const CHECK_MINUTES = 5;
+
+/** How long a check may run, from the SWITCHYARD_CHECK_MINUTES setting. Throws a message for the person if it makes no sense. */
+export function checkMinutes(value: string | undefined): number {
+  if (value === undefined || value.trim() === '') return CHECK_MINUTES;
+  const minutes = Number(value);
+  if (!(minutes >= 1 && minutes <= 240)) throw new UserError(`SWITCHYARD_CHECK_MINUTES must be a number from 1 to 240, not "${value}".`);
+  return minutes;
+}
 const MARKER = /^(<{7}|>{7}) /m;
 
-export interface EngineOptions { store: Store; dataDir: string; agents: Record<AgentKind, Agent> }
+export interface EngineOptions { store: Store; dataDir: string; agents: Record<AgentKind, Agent>; /** How long a check may run before it is stopped and counted as failed. */ checkMinutes?: number }
 
 export class Engine {
   readonly #store: Store;
   readonly #dataDir: string;
   readonly #agents: Record<AgentKind, Agent>;
+  readonly #checkMs: number;
   readonly #running = new Map<string, { controller: AbortController; done: Promise<void> }>();
   /** One merge at a time per project, so each is checked against the result of the last. */
   readonly #mergeQueues = new Map<string, Promise<unknown>>();
@@ -34,7 +43,8 @@ export class Engine {
   /** Stops checks on merged results, which belong to no single run. */
   readonly #closing = new AbortController();
 
-  constructor({ store, dataDir, agents }: EngineOptions) {
+  constructor({ store, dataDir, agents, checkMinutes: minutes = CHECK_MINUTES }: EngineOptions) {
+    this.#checkMs = minutes * 60_000;
     this.#store = store;
     this.#dataDir = dataDir;
     this.#agents = agents;
@@ -284,7 +294,7 @@ export class Engine {
     const link = path.join(cwd, 'node_modules');
     const lent = await fs.access(modules).then(() => fs.symlink(modules, link)).then(() => true, () => false);
     try {
-      return await runCheck(command, { cwd, tmp, readable: lent ? [modules] : [], timeoutMs: CHECK_TIMEOUT_MS, signal });
+      return await runCheck(command, { cwd, tmp, readable: lent ? [modules] : [], timeoutMs: this.#checkMs, timeoutHint: 'To allow more time, start Switchyard with SWITCHYARD_CHECK_MINUTES set to a larger number.', signal });
     } finally {
       if (lent) await fs.unlink(link).catch(() => { /* the check removed it */ });
       await fs.rm(tmp, { recursive: true, force: true });

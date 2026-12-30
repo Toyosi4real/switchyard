@@ -51,7 +51,7 @@ function profile(workdir: string, tmp: string, readable: string[]): string {
 // because that is where pnpm, yarn, make and other test runners usually live. The rest of the user's PATH stays out.
 const CHECK_PATH = [...new Set([path.dirname(realpathSync(process.execPath)), nodePrefix + '/bin', '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'])].join(':');
 
-export interface RunOptions { cwd: string; tmp: string; readable: string[]; timeoutMs: number; signal: AbortSignal }
+export interface RunOptions { cwd: string; tmp: string; readable: string[]; timeoutMs: number; /** Added to the output of a check that ran out of time: what the person can do about it. */ timeoutHint?: string; signal: AbortSignal }
 const MAX_OUTPUT = 60_000;
 
 /**
@@ -75,7 +75,7 @@ export async function runCheck(command: string, o: RunOptions): Promise<{ ok: bo
       if (output.length > MAX_OUTPUT) { cut = true; output = output.slice(-MAX_OUTPUT); }
     };
     const stop = (why: string) => (): void => { reason ||= why; if (child.pid) killGroup(child.pid); };
-    const timer = setTimeout(stop(`Stopped after ${Math.round(o.timeoutMs / 1000)} seconds`), o.timeoutMs);
+    const timer = setTimeout(stop(`Stopped after ${Math.round(o.timeoutMs / 1000)} seconds${o.timeoutHint ? `. ${o.timeoutHint}` : ''}`), o.timeoutMs);
     const onAbort = stop('Cancelled');
     if (o.signal.aborted) onAbort(); else o.signal.addEventListener('abort', onAbort, { once: true });
     // As text, so that a character split between two reads is not turned into two broken ones.
