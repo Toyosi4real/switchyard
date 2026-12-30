@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ClaudeAgent, claudeVersion } from './agents/claude.ts';
 import { DemoAgent } from './agents/demo.ts';
 import { Engine } from './engine.ts';
+import { gitProblem, gitVersion } from './git.ts';
 import { createServer } from './http.ts';
 import { Store } from './store.ts';
 
@@ -14,6 +15,11 @@ const dataDir = path.resolve(process.env.SWITCHYARD_HOME ?? path.join(os.homedir
 const port = Number(process.env.PORT ?? 4317);
 if (!Number.isInteger(port) || port < 1 || port > 65_535) {
   console.error(`PORT must be a whole number from 1 to 65535, not "${process.env.PORT}".`);
+  process.exit(1);
+}
+const problem = gitProblem(await gitVersion());
+if (problem) {
+  console.error(problem);
   process.exit(1);
 }
 fs.mkdirSync(path.join(dataDir, 'worktrees'), { recursive: true, mode: 0o700 });

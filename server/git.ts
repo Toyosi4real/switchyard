@@ -52,6 +52,20 @@ async function git(args: string[], cwd: string, identity = false): Promise<strin
   return stdout;
 }
 
+/**
+ * Merging inside the object store needs a recent Git. An older one fails much later, on the first
+ * merge, with a message about an unknown option. Answers what to tell the person, or null if all is well.
+ */
+export function gitProblem(version: string | null): string | null {
+  if (version === null) return 'Git was not found. Install Git 2.40 or newer, then start Switchyard again.';
+  const found = /(\d+)\.(\d+)(?:\.\d+)?/.exec(version);
+  if (!found) return null; // an unusual build: let it try
+  const [major, minor] = [Number(found[1]), Number(found[2])];
+  return major > 2 || (major === 2 && minor >= 40) ? null : `Switchyard needs Git 2.40 or newer, and this computer has ${found[0]}. Update Git, then start Switchyard again.`;
+}
+
+export const gitVersion = (): Promise<string | null> => start(['--version'], process.cwd(), false).then((o) => (o.code === 0 ? o.stdout.trim() : null), () => null);
+
 /** The user's own repository. */
 export class Repo {
   readonly path: string;

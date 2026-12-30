@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { AppEvent, Task } from '../shared/types.ts';
 import { ClaudeAgent, claudeArgs, interpret } from '../server/agents/claude.ts';
-import { parseHunks } from '../server/git.ts';
+import { gitProblem, gitVersion, parseHunks } from '../server/git.ts';
 import { createServer, isTrusted } from '../server/http.ts';
 import { isOurProcess, runCheck } from '../server/process.ts';
 import { git, hang, setup, write } from './helpers.ts';
@@ -19,6 +19,14 @@ test('parses diffs, including lines that look like headers', () => {
     { kind: 'same', text: 'same', oldLine: 3, newLine: 3 }, { kind: 'del', text: '-- old', oldLine: 4, newLine: null },
     { kind: 'add', text: '++ new', oldLine: null, newLine: 4 }, { kind: 'same', text: 'end', oldLine: 5, newLine: 5 },
   ]);
+});
+
+test('says so at the start when Git is missing or too old to merge without touching files', async () => {
+  assert.match(gitProblem(null)!, /Git was not found/);
+  assert.match(gitProblem('git version 2.39.5 (Apple Git-154)')!, /needs Git 2\.40 or newer, and this computer has 2\.39\.5/);
+  assert.match(gitProblem('git version 1.9.0')!, /has 1\.9\.0/);
+  for (const fine of ['git version 2.40.0', 'git version 2.52.0.windows.1', 'git version 3.0', 'git version 2.100.1', 'something else']) assert.equal(gitProblem(fine), null, fine);
+  assert.equal(gitProblem(await gitVersion()), null, 'the Git these tests run with is new enough');
 });
 
 test('turns Claude Code output into activity', () => {
