@@ -47,6 +47,10 @@ function profile(workdir: string, tmp: string, readable: string[]): string {
   ].join('\n');
 }
 
+// The Node that runs Switchyard comes first, so a check uses the same one. Homebrew's folders follow,
+// because that is where pnpm, yarn, make and other test runners usually live. The rest of the user's PATH stays out.
+const CHECK_PATH = [...new Set([path.dirname(realpathSync(process.execPath)), nodePrefix + '/bin', '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'])].join(':');
+
 export interface RunOptions { cwd: string; tmp: string; readable: string[]; timeoutMs: number; signal: AbortSignal }
 const MAX_OUTPUT = 60_000;
 
@@ -61,7 +65,7 @@ export async function runCheck(command: string, o: RunOptions): Promise<{ ok: bo
   return await new Promise((resolve) => {
     const child = spawn(bin!, args, {
       cwd: o.cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
-      env: { PATH: [path.dirname(realpathSync(process.execPath)), nodePrefix + '/bin', '/usr/bin', '/bin'].join(':'), HOME: real(o.tmp), TMPDIR: real(o.tmp), LANG: 'en_US.UTF-8', CI: '1', NO_COLOR: '1' },
+      env: { PATH: CHECK_PATH, HOME: real(o.tmp), TMPDIR: real(o.tmp), LANG: 'en_US.UTF-8', CI: '1', NO_COLOR: '1' },
     });
     let output = '';
     let reason = '';

@@ -179,6 +179,22 @@ test('says how to build the interface when it has not been built', async (t) => 
   assert.equal((await fetch(`${base}/api/state`)).status, 200, 'the API does not need the interface');
 });
 
+test('a check finds the same Node and tools installed with Homebrew, but not the rest of the PATH', async (t) => {
+  const { root } = await setup(t);
+  const tmp = path.join(root, 'tmp');
+  await fs.mkdir(tmp);
+  const { PATH } = process.env;
+  t.after(() => { process.env.PATH = PATH; });
+  process.env.PATH = `${root}/private-tools:${PATH}`;
+  const run = (command: string) => runCheck(command, { cwd: root, tmp, readable: [], timeoutMs: 20_000, signal: new AbortController().signal });
+  const dirs = (await run('echo "$PATH"')).output.split(':');
+  assert.equal(dirs[0], path.dirname(await fs.realpath(process.execPath)));
+  for (const dir of ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']) assert.ok(dirs.includes(dir), dir);
+  assert.ok(!dirs.includes(`${root}/private-tools`));
+  assert.equal(new Set(dirs).size, dirs.length, 'no folder is searched twice');
+  assert.equal((await run('node -p process.version')).output, process.version);
+});
+
 test('long check output keeps its end, says that the start is missing, and stays readable', async (t) => {
   const { root } = await setup(t);
   const tmp = path.join(root, 'tmp');
