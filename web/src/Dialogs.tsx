@@ -29,7 +29,7 @@ export function ProjectDialog({ onClose, onAdded }: { onClose(): void; onAdded(p
     <Dialog title="Open a project" intro="Agents work in copies of it. Approved work is merged into one of its branches." onClose={onClose}>
       <form onSubmit={submit}>
         <label>Folder of a Git repository
-          <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/Users/you/code/my-app" required autoFocus spellCheck={false} />
+          <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/Users/you/code/my-app" required spellCheck={false} />
         </label>
         <label>Branch to merge into <span className="quiet">(optional)</span>
           <input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="The one checked out there now" spellCheck={false} autoCapitalize="off" />
@@ -49,7 +49,7 @@ export function RemoveProjectDialog({ project, tasks, onClose }: { project: Proj
       <form onSubmit={submit}>
         {open > 0 && <p className="note warn">{open === 1 ? 'One task was' : `${open} tasks were`} never merged. {open === 1 ? 'Its' : 'Their'} work will be deleted for good.</p>}
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="row end"><button type="button" onClick={onClose} autoFocus>Cancel</button><button className="danger" disabled={busy}>{busy ? 'Removing...' : 'Remove project'}</button></div>
+        <div className="row end"><button type="button" onClick={onClose} data-start>Cancel</button><button className="danger" disabled={busy}>{busy ? 'Removing...' : 'Remove project'}</button></div>
       </form>
     </Dialog>
   );
@@ -63,7 +63,7 @@ export function NewTaskDialog({ project, claude, previous, onClose, onAdded }: {
     <Dialog title="New task" intro={`An agent starts on it in its own copy of ${project.name}.`} onClose={onClose}>
       <form onSubmit={submit}>
         {!claude && <p className="error">Claude Code was not found on this computer, so this task would fail. Install it, then restart Switchyard.</p>}
-        <label>Title<input value={form.title} onChange={set('title')} required maxLength={120} autoFocus placeholder="Fix the login redirect" /></label>
+        <label>Title<input value={form.title} onChange={set('title')} required maxLength={120} placeholder="Fix the login redirect" /></label>
         <label>Instructions<textarea value={form.prompt} onChange={set('prompt')} required rows={6} placeholder="What should change, and how will you know it is right?" /></label>
         <fieldset><legend>Model</legend>{MODELS.map(([id, name, use]) => <label key={id}><input type="radio" name="model" value={id} checked={form.model === id} onChange={set('model')} /><strong>{name}</strong><small>{use}</small></label>)}</fieldset>
         <div className="pair">

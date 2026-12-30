@@ -24,7 +24,7 @@ export function Palette({ tasks, commands, onSelect, onClose }: { tasks: Task[];
   };
   return (
     <Dialog title="Search" className="palette" onClose={onClose}>
-      <div className="search"><Icon name="search" /><input autoFocus role="combobox" aria-expanded="true" aria-controls="cmds" aria-activedescendant={rows.length ? `cmd-${at}` : undefined} aria-label="Search tasks and commands" placeholder="Search tasks and commands" value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }} onKeyDown={keys} /><kbd>esc</kbd></div>
+      <div className="search"><Icon name="search" /><input role="combobox" aria-expanded="true" aria-controls="cmds" aria-activedescendant={rows.length ? `cmd-${at}` : undefined} aria-label="Search tasks and commands" placeholder="Search tasks and commands" value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }} onKeyDown={keys} /><kbd>esc</kbd></div>
       <ul id="cmds" role="listbox" aria-label="Results">{rows.map((r, i) => <li key={r.key} id={`cmd-${i}`} role="option" aria-selected={i === at} onMouseMove={() => setAt(i)} onClick={() => run(i)}>{r.icon}<span className="title">{r.name}</span><small>{r.hint}</small></li>)}</ul>
       {rows.length === 0 && <p className="quiet pad">Nothing matches "{query}".</p>}
     </Dialog>

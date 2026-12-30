@@ -54,7 +54,14 @@ export function Delta({ stats }: { stats: { additions: number; deletions: number
 /** The browser's own dialog, which handles focus, Escape and the page behind it. */
 export function Dialog({ title, intro, className, onClose, children }: { title: string; intro?: string; className?: string; onClose(): void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close(); }, []);
+  useEffect(() => {
+    const d = ref.current!;
+    if (!d.open) d.showModal();
+    // The browser starts on the first thing that can take focus, which is the Close button: typing a title did
+    // nothing, and Space closed the dialog. Start on the first field, or on whatever the dialog marks as the safe choice.
+    d.querySelector<HTMLElement>('[data-start], input:not([type=radio]), textarea')?.focus();
+    return () => d.close();
+  }, []);
   return (
     <dialog ref={ref} className={className} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => { if (e.target === ref.current && className) onClose(); }}>
       {!className && <header><h2>{title}</h2>{intro && <p>{intro}</p>}<button type="button" className="icon-button" aria-label="Close" onClick={onClose}><Icon name="close" /></button></header>}
