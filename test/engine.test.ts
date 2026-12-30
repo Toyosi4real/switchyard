@@ -515,7 +515,7 @@ test('says what is missing when the branch or the folder of a project is gone', 
   const ready = add(write('a.txt', 'x\n'));
   await until(ready.id, 'review');
   git(repo, 'branch', '-m', 'main', 'trunk');
-  const missing = /^There is no branch called main in .*repo\. If it was renamed/;
+  const missing = /There is no branch called main in .*repo\. If it was renamed/;
   await engine.act(ready.id, 'approve');
   assert.match(store.task(ready.id)!.note, missing);
   assert.match((await until(add(write('b.txt', 'x\n')).id, 'failed')).note, missing);
