@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFile, rm } from 'node:fs/promises';
+import { access, copyFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { DiffHunk, DiffStats, FileDiff } from '../shared/types.ts';
 
@@ -77,6 +77,7 @@ export class Repo {
 
   static async open(dir: string): Promise<Repo> {
     if (!path.isAbsolute(dir)) throw new GitError('Enter the full path of the folder');
+    if (!await access(dir).then(() => true, () => false)) throw new GitError(`There is no folder at ${dir}. If it was moved, move it back or open it again where it is now.`);
     const top = (await git(['rev-parse', '--show-toplevel'], dir).catch(() => { throw new GitError('That folder is not a Git repository'); })).trim();
     const common = (await git(['rev-parse', '--path-format=absolute', '--git-common-dir'], top)).trim();
     return new Repo(top, common);
@@ -88,7 +89,11 @@ export class Repo {
   }
 
   async resolve(ref: string): Promise<string> {
-    return (await git(['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], this.path)).trim();
+    const branch = /^refs\/heads\/(.+)$/.exec(ref)?.[1];
+    return (await git(['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], this.path).catch((error: unknown) => {
+      // Git only says "Needed a single revision".
+      throw branch ? new GitError(`There is no branch called ${branch} in ${this.path}. If it was renamed or deleted, bring it back, or open the project again with the branch to merge into now.`) : error;
+    })).trim();
   }
 
   async addWorktree(dir: string, branch: string, base: string): Promise<Worktree> {
@@ -114,7 +119,12 @@ export class Repo {
     if (branch) await exec(['branch', '-D', '--', branch], this.path);
   }
 
-  mergeBase = async (a: string, b: string): Promise<string> => (await git(['merge-base', a, b], this.path)).trim();
+  async mergeBase(a: string, b: string): Promise<string> {
+    const { code, stdout, stderr } = await exec(['merge-base', a, b], this.path);
+    if (code === 0) return stdout.trim();
+    for (const ref of [a, b]) await this.resolve(ref); // says so if one of them is missing
+    throw new GitError(stderr.trim() || 'These two versions have no history in common');
+  }
 
   /** Merge two commits entirely inside Git's object store. No files are touched. */
   async tryMerge(ours: string, theirs: string): Promise<{ tree: string; conflicts: string[] }> {

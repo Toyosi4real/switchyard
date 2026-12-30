@@ -41,7 +41,7 @@ test('explains why a folder cannot be opened as a project', async (t) => {
   await assert.rejects(engine.addProject('repo'), /full path/);
   await assert.rejects(engine.addProject(''), /full path/);
   await assert.rejects(engine.addProject(root), /not a Git repository/);
-  await assert.rejects(engine.addProject(path.join(root, 'nowhere')), /not a Git repository/);
+  await assert.rejects(engine.addProject(path.join(root, 'nowhere')), /no folder at .*nowhere/);
   const empty = path.join(root, 'empty');
   await fs.mkdir(empty);
   git(empty, 'init', '-q', '-b', 'main');
@@ -508,6 +508,24 @@ test('a check that runs too long is stopped, and the limit can be changed', asyn
 
   assert.deepEqual([undefined, '', ' ', '1', '12.5', '240'].map(checkMinutes), [5, 5, 5, 1, 12.5, 240]);
   for (const bad of ['0', '0.5', '241', '-3', 'ten', 'Infinity']) assert.throws(() => checkMinutes(bad), /must be a number from 1 to 240, not "/, bad);
+});
+
+test('says what is missing when the branch or the folder of a project is gone', async (t) => {
+  const { repo, engine, store, project, add, until } = await setup(t);
+  const ready = add(write('a.txt', 'x\n'));
+  await until(ready.id, 'review');
+  git(repo, 'branch', '-m', 'main', 'trunk');
+  const missing = /^There is no branch called main in .*repo\. If it was renamed/;
+  await engine.act(ready.id, 'approve');
+  assert.match(store.task(ready.id)!.note, missing);
+  assert.match((await until(add(write('b.txt', 'x\n')).id, 'failed')).note, missing);
+  await assert.rejects(engine.diff(ready.id), missing);
+  await assert.rejects(engine.startTrain(project.id, [ready.id]), missing);
+  git(repo, 'branch', '-m', 'trunk', 'main');
+  await engine.act(ready.id, 'approve');
+  assert.equal(store.task(ready.id)!.status, 'merged', 'and carries on once it is back');
+  await fs.rename(repo, `${repo}-moved`);
+  assert.match((await until(add(write('b.txt', 'x\n')).id, 'failed')).note, /^There is no folder at .*repo\. If it was moved/);
 });
 
 test('work can still be discarded after the project folder was deleted or moved', async (t) => {
