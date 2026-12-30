@@ -331,7 +331,10 @@ test('check output is shown without colour codes and rewritten progress lines', 
   const { root } = await setup(t);
   const result = await runCheck(String.raw`printf '\033[1;31mFAIL\033[0m login\n10%%\r50%%\r100%% done\r\nend\r'`, { cwd: root, tmp: root, readable: [], timeoutMs: 10_000, signal: new AbortController().signal });
   assert.equal(result.output, 'FAIL login\n100% done\nend');
-  assert.equal(settled('one\ntwo\n'), 'one\ntwo\n');
+  assert.equal(settled('one\n\ntwo\n'), 'one\n\ntwo\n');
+  const started = performance.now();
+  settled('x'.repeat(60_000));
+  assert.ok(performance.now() - started < 200, 'one very long line, as a minifier prints, does not hold everything up');
 });
 
 test('a leftover agent is still recognised when the first lookups fail', async (t) => {

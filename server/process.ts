@@ -56,7 +56,8 @@ export interface RunOptions { cwd: string; tmp: string; readable: string[]; time
 const MAX_OUTPUT = 60_000;
 
 /** What a terminal would be left showing: no colour codes, and only the last state of a line that kept rewriting itself. */
-export const settled = (output: string): string => stripVTControlCharacters(output).replaceAll('\r\n', '\n').replace(/[^\n]*\r(?=[^\n])/g, '').replaceAll('\r', '');
+export const settled = (output: string): string =>
+  stripVTControlCharacters(output).split('\n').map((line) => line.split('\r').findLast((part) => part !== '') ?? '').join('\n');
 
 /**
  * Run a check command on code an agent wrote. On macOS it has no network, cannot read the
