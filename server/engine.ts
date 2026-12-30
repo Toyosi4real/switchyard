@@ -449,18 +449,36 @@ export class Engine {
     return await repo.diff(await repo.mergeBase(`refs/heads/${project.target}`, task.head), task.head);
   }
 
-  /** Which finished tasks could not both be merged, worked out before anyone tries. */
+  /**
+   * Which finished tasks could not both be merged, worked out before anyone tries. Each pair is
+   * merged into the branch one after the other, inside Git's object store. Merging the two with each
+   * other would not do: work begun before the branch last moved would seem to clash with everything
+   * begun after it, when its quarrel is with the branch.
+   */
   async clashes(projectId: string): Promise<Clash[]> {
     const project = this.#store.project(projectId);
     if (!project) throw new UserError('Unknown project');
     const repo = await Repo.open(project.path);
     const tasks = this.#store.withStatus('review').filter((t) => t.projectId === projectId && t.head);
+    const tip = await repo.resolve(`refs/heads/${project.target}`);
+    // Commits never change, so neither do these answers.
+    const cached = async (key: string, work: () => Promise<string[]>): Promise<string[]> => {
+      let found = this.#clashCache.get(key);
+      if (!found) this.#clashCache.set(key, found = await work());
+      return found;
+    };
+    /** The branch with this task merged into it, or nothing if that alone conflicts. */
+    const merged = async (head: string): Promise<string | undefined> => (await cached(`${tip}+${head}`, async () => {
+      const { tree, conflicts } = await repo.tryMerge(tip, head);
+      return conflicts.length > 0 ? [] : [await repo.commitTree(tree, [tip, head], 'Trial merge')];
+    }))[0];
     const result: Clash[] = [];
     for (const [i, a] of tasks.entries()) {
+      const base = await merged(a.head);
+      if (!base) continue;
       for (const b of tasks.slice(i + 1)) {
-        const key = `${a.head}:${b.head}`; // commits never change, so neither does the answer
-        let files = this.#clashCache.get(key);
-        if (!files) this.#clashCache.set(key, files = (await repo.tryMerge(a.head, b.head)).conflicts);
+        if (!await merged(b.head)) continue;
+        const files = await cached(`${base}:${b.head}`, async () => (await repo.tryMerge(base, b.head)).conflicts);
         if (files.length > 0) result.push({ a: a.id, b: b.id, files });
       }
     }

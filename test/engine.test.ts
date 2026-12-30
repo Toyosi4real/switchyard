@@ -162,6 +162,23 @@ test('predicts clashes, refuses the second merge, and lets the agent resolve it'
   assert.equal(await read(repo, 'a.txt'), 'one\nA and B\nthree\n');
 });
 
+test('work that conflicts with the branch is not said to clash with every newer task', async (t) => {
+  const { engine, add, until } = await setup(t);
+  const [first, second] = [add(write('a.txt', 'one\nA\nthree\n')), add(write('a.txt', 'one\nB\nthree\n'))];
+  await until(first.id, 'review');
+  await until(second.id, 'review');
+  await engine.act(first.id, 'approve');
+  // Started from the branch as it is now, and touching another file entirely.
+  const newer = add(write('b.txt', 'sea\n'));
+  await until(newer.id, 'review');
+  assert.deepEqual(await engine.clashes(newer.projectId), [], 'the older change conflicts with what was merged, not with the newer task');
+
+  // Two changes that only clash with each other are still found when the branch has moved on.
+  const rival = add(write('b.txt', 'bay\n'));
+  await until(rival.id, 'review');
+  assert.deepEqual(await engine.clashes(newer.projectId), [{ a: newer.id, b: rival.id, files: ['b.txt'] }]);
+});
+
 test('leftover conflict markers are caught', async (t) => {
   const { engine, add, until } = await setup(t);
   const a = add(write('a.txt', 'one\nA\nthree\n'));
