@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { canBoard, isConflicted, type Clash, type Project, type Task } from '../../shared/types.ts';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { canBoard, isActive, isConflicted, type Action, type Clash, type Project, type Task } from '../../shared/types.ts';
 import { api, useAppState, useLoaded, useRoute, type AppState } from './api.ts';
 import { NewTaskDialog, ProjectDialog, ProjectSettingsDialog, RemoveProjectDialog } from './Dialogs.tsx';
 import { folderOf, nameOf } from './names.ts';
@@ -127,11 +127,19 @@ function Workspace({ state }: { state: AppState }) {
   const parallel = (n: number) => api.setParallel(n).then(() => setError(''), (e: Error) => setError(e.message));
   const active = state.tasks.filter((t) => t.status === 'running' || t.status === 'checking').length;
 
-  useEffect(() => {
+  // Before the page is painted, so that no key pressed on a page that can be seen goes nowhere.
+  useLayoutEffect(() => {
     const open = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setDialog((d) => (d === 'search' ? null : d ?? 'search')); } };
     addEventListener('keydown', open);
     return () => removeEventListener('keydown', open);
   }, []);
+
+  /** One after the other, so that the first problem is told and not buried under the rest. */
+  const each = async (some: Task[], action: Action): Promise<void> => {
+    try { for (const t of some) await api.act(t.id, action); setError(''); } catch (e) { setError((e as Error).message); }
+  };
+  // Those that wait go first, or each agent that stops would let the next one start.
+  const stoppable = [...tasks.filter((t) => t.status === 'queued'), ...tasks.filter((t) => isActive(t.status))];
 
   const { maxParallel } = state.settings;
   return (
@@ -206,6 +214,7 @@ function Workspace({ state }: { state: AppState }) {
         ...(!running && ready.length > boarded.length ? [{ name: `Approve all ${ready.length} ready changes for the merge train`, icon: 'done' as const, run: () => { board(ready.map((t) => t.id)); showTrain(); } }] : []),
         ...(running ? [{ name: 'Stop the merge train', icon: 'stop' as const, run: () => { showTrain(); api.stopTrain(train.id).then(() => setError(''), (e: Error) => setError(e.message)); } }] : []),
         ...(train || boarded.length > 0 ? [{ name: 'Show the merge train', icon: 'train' as const, run: showTrain }] : []),
+        ...(stoppable.length > 1 ? [{ name: `Stop all ${stoppable.length} tasks that are working or waiting`, icon: 'stop' as const, run: () => void each(stoppable, 'cancel') }] : []),
         { name: notices ? 'Turn notifications off' : 'Notify me when work needs me', icon: notices ? 'silent' : 'bell', run: toggleNotices },
         { name: 'Open a project', icon: 'folder', run: () => setDialog('project') },
         { name: 'Add the sample project', icon: 'folder', run: addSample },

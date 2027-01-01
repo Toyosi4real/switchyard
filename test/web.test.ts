@@ -419,6 +419,19 @@ test('steps from another day say which day it was', options, async (t) => {
   assert.deepEqual(page.errors, []);
 });
 
+test('everything at work is stopped with one command', options, async (t) => {
+  const s = await setup(t);
+  s.engine.setParallel(2);
+  const all = [1, 2, 3, 4].map((n) => s.add(hang, { title: `Task ${n}` }));
+  await s.started(all[1]!.id);
+  const page = await openPage(t, s);
+  await page.press('k', 'Meta');
+  await page.click('Stop all 4 tasks');
+  for (const { id } of all) await s.until(id, 'cancelled');
+  assert.deepEqual([s.store.task(all[2]!.id)!.runs, s.store.task(all[3]!.id)!.runs], [0, 0], 'none of those that waited got to start');
+  assert.deepEqual(page.errors, []);
+});
+
 test('coming back to the page after committing elsewhere shows what no longer fits', options, async (t) => {
   const s = await setup(t);
   const task = s.add(write('a.txt', 'theirs\n'));
