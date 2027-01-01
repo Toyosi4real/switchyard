@@ -72,6 +72,8 @@ const Tracks = () => (
 function Workspace({ state }: { state: AppState }) {
   const route = useRoute();
   const [dialog, setDialog] = useState<'task' | 'project' | 'settings' | 'remove' | 'search' | null>(null);
+  /** The task whose instructions the next one starts from. */
+  const [copy, setCopy] = useState<Task | null>(null);
   const [error, setError] = useState('');
   const [said, setSaid] = useState('');
   const [allShown, setAllShown] = useState(false);
@@ -190,10 +192,10 @@ function Workspace({ state }: { state: AppState }) {
       </aside>
 
       {selected
-        ? <TaskView key={selected.id} task={selected} project={project} tasks={tasks} live={state.live} dropped={state.dropped} clashes={(clashes ?? []).filter((c) => c.a === selected.id || c.b === selected.id)} sandboxed={state.sandboxed} boarded={running ? null : boarded.includes(selected.id)} onBoard={(on) => board(on ? [...boarded, selected.id] : boarded.filter((id) => id !== selected.id))} onBack={() => setTaskId(null)} onSelect={setTaskId} />
+        ? <TaskView key={selected.id} task={selected} project={project} tasks={tasks} live={state.live} dropped={state.dropped} clashes={(clashes ?? []).filter((c) => c.a === selected.id || c.b === selected.id)} sandboxed={state.sandboxed} boarded={running ? null : boarded.includes(selected.id)} onBoard={(on) => board(on ? [...boarded, selected.id] : boarded.filter((id) => id !== selected.id))} onBack={() => setTaskId(null)} onSelect={setTaskId} onCopy={() => { setCopy(selected); setDialog('task'); }} />
         : <Overview project={project} tasks={tasks} live={state.live} clashes={clashes ?? []} train={train && !dismissed.includes(train.id) ? train : null} boarded={boarded} onBoard={board} onDismiss={dismiss} onSelect={setTaskId} onNew={() => setDialog('task')} />}
 
-      {dialog === 'task' && <NewTaskDialog project={project} claude={state.claudeVersion !== null} previous={tasks.filter((t) => t.agent === 'claude').at(-1)} onClose={() => setDialog(null)} onAdded={(t) => { setDialog(null); setTaskId(t.id); }} />}
+      {dialog === 'task' && <NewTaskDialog project={project} claude={state.claudeVersion !== null} previous={tasks.filter((t) => t.agent === 'claude').at(-1)} copy={copy} onClose={() => { setDialog(null); setCopy(null); }} onAdded={(t) => { setDialog(null); setCopy(null); setTaskId(t.id); }} />}
       {dialog === 'project' && <ProjectDialog onClose={() => setDialog(null)} onAdded={choose} />}
       {dialog === 'settings' && <ProjectSettingsDialog project={project} usual={state.checkMinutes} onClose={() => setDialog(null)} />}
       {dialog === 'remove' && <RemoveProjectDialog project={project} tasks={tasks} onClose={() => setDialog(null)} />}

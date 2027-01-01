@@ -7,12 +7,12 @@ import { VERB, iconOf } from './Overview.tsx';
 import { Delta, Icon, SEND_KEYS, Signal, clock, lookOf, money, plural, sendWithEnter, stateOf, useNow } from './parts.tsx';
 
 type Tab = 'changes' | 'activity' | 'check';
-interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; dropped: number; clashes: Clash[]; sandboxed: boolean; /** Whether this is approved for the next train. Null while one is running. */ boarded: boolean | null; onBoard(on: boolean): void; onBack(): void; onSelect(id: string): void }
+interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; dropped: number; clashes: Clash[]; sandboxed: boolean; /** Whether this is approved for the next train. Null while one is running. */ boarded: boolean | null; onBoard(on: boolean): void; onBack(): void; onSelect(id: string): void; onCopy(): void }
 
 /** A review in progress, kept while the reviewer looks at another task, such as the one this clashes with. */
 const drafts = new Kept<{ head: string; message: string; comments: Comment[] }>('switchyard.reviews');
 
-export function TaskView({ task, project, tasks, live, dropped, clashes, sandboxed, boarded, onBoard, onBack, onSelect }: Props) {
+export function TaskView({ task, project, tasks, live, dropped, clashes, sandboxed, boarded, onBoard, onBack, onSelect, onCopy }: Props) {
   const [chosen, setChosen] = useState<Tab | null>(null);
   const tab = chosen ?? (task.head && !isActive(task.status) && task.status !== 'queued' ? 'changes' : 'activity');
   // Comments point at lines of one version, so a draft is only offered back for the version it was written on.
@@ -106,6 +106,7 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
           {canDo('discard', task.status) && confirming !== 'merge' && (confirming === 'discard'
             ? <span className="confirm" onKeyDown={escape}>Delete this work for good? <button className="danger" onClick={() => act('discard')}>Discard</button><button autoFocus onClick={() => setConfirming(null)}>Keep</button></span>
             : <button autoFocus={asked.current === 'discard'} disabled={busy !== null} onClick={() => ask('discard')}>Discard</button>)}
+          {task.agent !== 'demo' && (canDo('retry', task.status) || ['merged', 'discarded'].includes(task.status)) && confirming === null && <button onClick={onCopy}>Use as a new task</button>}
         </div>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="tabs" role="tablist" aria-label="Task details" onKeyDown={arrows}>

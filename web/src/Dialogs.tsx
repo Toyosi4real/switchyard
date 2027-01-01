@@ -78,10 +78,14 @@ interface TaskForm { title: string; prompt: string; model: string; check: string
 /** What was typed for a project's next task and not sent. Escape closes the dialog, and long instructions are too easily lost to it. */
 const unsent = new Kept<TaskForm>('switchyard.tasks');
 
-export function NewTaskDialog({ project, claude, previous, onClose, onAdded }: { project: Project; claude: boolean; previous?: Task; onClose(): void; onAdded(t: Task): void }) {
-  const [form, setForm] = useState<TaskForm>(() => unsent.get(project.id) ?? { title: '', prompt: '', model: previous?.model ?? MODELS[0][0], check: previous?.check ?? '', budget: String(previous?.budgetUsd ?? 2) });
-  const set = (key: keyof typeof form) => (e: { target: { value: string } }) => { const next = { ...form, [key]: e.target.value }; setForm(next); unsent.set(project.id, next); };
-  const { busy, error, submit } = useSubmit(async () => { const task = await api.addTask({ projectId: project.id, title: form.title, prompt: form.prompt, agent: 'claude', model: form.model, check: form.check, budgetUsd: Number(form.budget) }); unsent.delete(project.id); onAdded(task); });
+export function NewTaskDialog({ project, claude, previous, copy, onClose, onAdded }: { project: Project; claude: boolean; previous?: Task; /** Starts from what this task was given. Something else that is half written waits for next time. */ copy: Task | null; onClose(): void; onAdded(t: Task): void }) {
+  const [form, setForm] = useState<TaskForm>(() => {
+    const like = copy ?? previous;
+    const fresh = { title: copy?.title ?? '', prompt: copy?.prompt ?? '', model: like?.model ?? MODELS[0][0], check: like?.check ?? '', budget: String(like?.budgetUsd ?? 2) };
+    return copy ? fresh : unsent.get(project.id) ?? fresh;
+  });
+  const set = (key: keyof typeof form) => (e: { target: { value: string } }) => { const next = { ...form, [key]: e.target.value }; setForm(next); if (!copy) unsent.set(project.id, next); };
+  const { busy, error, submit } = useSubmit(async () => { const task = await api.addTask({ projectId: project.id, title: form.title, prompt: form.prompt, agent: 'claude', model: form.model, check: form.check, budgetUsd: Number(form.budget) }); if (!copy) unsent.delete(project.id); onAdded(task); });
   return (
     <Dialog title="New task" intro={`An agent starts on it in its own copy of ${project.name}.`} onClose={onClose}>
       <form onSubmit={submit} onKeyDown={sendWithEnter}>

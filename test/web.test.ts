@@ -323,6 +323,30 @@ test('a half-written task is still there after its dialog was closed, until it i
   assert.deepEqual(page.errors, []);
 });
 
+test('a task that went wrong is the start of a new one', options, async (t) => {
+  const s = await setup(t);
+  s.agent.behaviour['claude-sonnet-5-6'] = hang;
+  const old = s.engine.addTask({ projectId: s.project.id, title: 'Fix the login', prompt: 'It loops', agent: 'claude', model: 'claude-sonnet-5-6', check: 'true', budgetUsd: 3 });
+  await s.engine.act(old.id, 'cancel');
+  await s.engine.act(old.id, 'discard');
+  const page = await openPage(t, s, `#/${old.projectId.slice(0, 8)}/${old.id.slice(0, 8)}`);
+  await page.click('New task');
+  await page.until(`document.activeElement.maxLength === 120`);
+  await page.type('Something else');
+  await page.press('Escape');
+  await page.click('Use as a new task');
+  await page.until(`document.querySelector('dialog textarea')?.value === 'It loops'`);
+  await page.run(`{ const box = document.querySelector('dialog textarea'); box.focus(); box.setSelectionRange(99, 99); }`);
+  await page.type(' for ever');
+  await page.click('Start task');
+  await page.until(`!document.querySelector('dialog')`);
+  const { title, prompt, model, check, budgetUsd } = s.store.tasks().at(-1)!;
+  assert.deepEqual({ title, prompt, model, check, budgetUsd }, { title: 'Fix the login', prompt: 'It loops for ever', model: 'claude-sonnet-5-6', check: 'true', budgetUsd: 3 });
+  await page.click('New task');
+  await page.until(`document.activeElement.value === 'Something else'`);
+  assert.deepEqual(page.errors, []);
+});
+
 test('coming back to the page after committing elsewhere shows what no longer fits', options, async (t) => {
   const s = await setup(t);
   const task = s.add(write('a.txt', 'theirs\n'));
