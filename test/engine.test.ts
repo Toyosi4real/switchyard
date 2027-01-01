@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Engine, checkMinutes } from '../server/engine.ts';
 import { Repo, unopened } from '../server/git.ts';
+import { lendPackages, takeBackPackages } from '../server/packages.ts';
 import { FORCE } from '../shared/types.ts';
 import { canSandbox } from '../server/process.ts';
 import { git, hang, setup, write } from './helpers.ts';
@@ -786,6 +787,51 @@ test('checks are isolated but can use installed packages', { skip: !canSandbox }
   assert.equal(done.stats!.files, 1, 'the borrowed packages are not part of the change');
   await assert.rejects(fs.access(outside));
   await assert.rejects(fs.access(path.join(repo, 'node_modules/dep/x')));
+});
+
+test('the packages of a workspace are lent too, with those of the project itself taken from the change', async (t) => {
+  const { root, repo, engine, store, add, until } = await setup(t);
+  const put = async (file: string, text: string): Promise<void> => { await fs.mkdir(path.dirname(path.join(repo, file)), { recursive: true }); await fs.writeFile(path.join(repo, file), text); };
+  for (const name of ['app', 'lib']) await put(`packages/${name}/package.json`, `{"name":"@me/${name}"}`);
+  await put('packages/lib/index.js', `module.exports = 'old'`);
+  await put('.gitignore', 'node_modules/\n');
+  await fs.symlink(root, path.join(repo, 'packages/away'));
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'workspace');
+  // As npm and pnpm install it: a package for everyone, one for a single part, and the project's own as links.
+  await put('node_modules/shared/index.js', `module.exports = 'shared'`);
+  await put('packages/app/node_modules/special/index.js', `module.exports = 'special'`);
+  await fs.mkdir(path.join(repo, 'node_modules/@me'));
+  await fs.symlink('../../packages/lib', path.join(repo, 'node_modules/@me/lib'));
+  await put('node_modules/@other/thing/index.js', `module.exports = 'thing'`);
+
+  const check = `cd packages/app && node -p "['@me/lib', 'shared', 'special', '@other/thing'].map((x) => require(x)).join()"`;
+  const task = add(write('packages/lib/index.js', `module.exports = 'new'`), { check });
+  const done = await until(task.id, 'review');
+  assert.equal(done.checkResult!.output, 'new,shared,special,thing');
+  assert.equal(git(task.worktree, 'status', '--porcelain', '--ignored'), '', 'nothing of it is left in the copy');
+  // The same again after a crash, which would leave everything where it is.
+  const folders = await (await Repo.open(repo)).packageFolders();
+  assert.deepEqual(folders, ['', 'packages/app', 'packages/lib']);
+  await lendPackages(repo, task.worktree, folders);
+  await engine.act(task.id, 'recheck');
+  await until(task.id, 'queued', 'running', 'checking');
+  assert.equal((await until(task.id, 'review')).checkResult!.output, 'new,shared,special,thing');
+  await engine.act(task.id, 'approve');
+  assert.equal(store.task(task.id)!.status, 'merged');
+  assert.equal(await read(repo, 'node_modules/shared/index.js'), `module.exports = 'shared'`);
+});
+
+test('a package folder that is a link out of the copy is left alone', async (t) => {
+  const { root, repo } = await setup(t);
+  const copy = path.join(root, 'copy');
+  const outside = path.join(root, 'outside');
+  for (const dir of [copy, outside, path.join(repo, 'part/node_modules')]) await fs.mkdir(dir, { recursive: true });
+  await fs.symlink(outside, path.join(copy, 'part'));
+  assert.deepEqual(await lendPackages(repo, copy, ['part']), []);
+  await fs.symlink(path.join(repo, 'part/node_modules'), path.join(outside, 'node_modules'));
+  await takeBackPackages(repo, copy, ['part']);
+  assert.deepEqual(await fs.readdir(outside), ['node_modules']);
 });
 
 test('packages lent to a check that a crash cut short are not committed as part of the change', async (t) => {

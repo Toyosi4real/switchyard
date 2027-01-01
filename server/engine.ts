@@ -6,6 +6,7 @@ import path from 'node:path';
 import { CHECK_LIMIT, canBoard, canDo, canSetCheck, conflictNote, isActive, isConflicted, trainOrder, FORCE, MERGE_STOPPED, ON_TRAIN, type Action, type AgentKind, type CheckResult, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
 import type { Agent, AgentOutcome } from './agents/agent.ts';
 import { GitError, Repo, type Worktree } from './git.ts';
+import { lendPackages, lentPackages, takeBackPackages } from './packages.ts';
 import { isOurProcess, killGroup, runCheck } from './process.ts';
 import { createSample, sampleTasks } from './sample.ts';
 import type { Store } from './store.ts';
@@ -275,7 +276,7 @@ export class Engine {
       const exists = await fs.access(task.worktree).then(() => true, () => false);
       const tree = exists ? await repo.worktree(task.worktree) : await repo.addWorktree(task.worktree, task.branch, await repo.resolve(`refs/heads/${project.target}`));
       // A crash during a check leaves the lent packages linked into the copy, where the next commit would pick the link up.
-      if (await this.#hasLentPackages(task, project)) await fs.unlink(path.join(task.worktree, 'node_modules'));
+      await takeBackPackages(project.path, task.worktree, await repo.packageFolders());
       if (stopped()) return;
 
       // Stopped or closed during the check, with the agent's work already committed: paying for another run would change nothing.
@@ -346,19 +347,18 @@ export class Engine {
     return task.resolving.filter((_, i) => found[i]);
   }
 
-  /** Dependencies are not in Git, so the project's own node_modules is lent to the check, read-only. */
+  /** Dependencies are not in Git, so the project's own packages are lent to the check, read-only. */
   async #check(command: string, cwd: string, project: Project, signal: AbortSignal, id = ''): Promise<{ ok: boolean; output: string; ms: number }> {
     // Read now, because the limit may have been raised since this task or train set off.
     const minutes = this.#store.project(project.id)?.checkMinutes ?? this.checkMinutes;
+    const folders = await (await Repo.open(project.path)).packageFolders();
     const tmp = await fs.mkdtemp(path.join(this.#dataDir, 'check-'));
-    const modules = path.join(project.path, 'node_modules');
-    const link = path.join(cwd, 'node_modules');
-    const lent = await fs.access(modules).then(() => fs.symlink(modules, link)).then(() => true, () => false);
     try {
-      return await runCheck(command, { cwd, tmp, readable: lent ? [modules] : [], timeoutMs: minutes * 60_000, timeoutHint: 'To allow more time, raise the limit in the settings of this project, then run the check again.', signal, mark: { text: path.basename(tmp), started: (pid) => writeFileSync(`${tmp}.pid`, String(pid)) }, watch: (read) => { if (id) this.#output.set(id, read); } });
+      const readable = await lendPackages(project.path, cwd, folders);
+      return await runCheck(command, { cwd, tmp, readable, timeoutMs: minutes * 60_000, timeoutHint: 'To allow more time, raise the limit in the settings of this project, then run the check again.', signal, mark: { text: path.basename(tmp), started: (pid) => writeFileSync(`${tmp}.pid`, String(pid)) }, watch: (read) => { if (id) this.#output.set(id, read); } });
     } finally {
       this.#output.delete(id);
-      if (lent) await fs.unlink(link).catch(() => { /* the check removed it */ });
+      await takeBackPackages(project.path, cwd, folders);
       await fs.rm(tmp, { recursive: true, force: true });
       await fs.rm(`${tmp}.pid`, { force: true });
     }
@@ -553,11 +553,7 @@ export class Engine {
     const tree = await repo.worktree(task.worktree);
     // While work is being combined with the branch, only what differs from the branch is this task's own.
     const base = await tree.merging() ?? await repo.mergeBase(`refs/heads/${project.target}`, await tree.head());
-    return await repo.diff(base, await tree.snapshot(await this.#hasLentPackages(task, project) ? ['node_modules'] : []));
-  }
-
-  async #hasLentPackages(task: Task, project: Project): Promise<boolean> {
-    return await fs.readlink(path.join(task.worktree, 'node_modules')).catch(() => null) === path.join(project.path, 'node_modules');
+    return await repo.diff(base, await tree.snapshot(await lentPackages(project.path, task.worktree, await repo.packageFolders())));
   }
 
   /** Which finished tasks could not both be merged. Asking also brings the marks on conflicting work up to date. */

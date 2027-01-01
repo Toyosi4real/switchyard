@@ -99,6 +99,12 @@ export class Repo {
     return code === 0 ? stdout.trim() : null;
   }
 
+  /** Every folder that has a package.json in Git, and always the top one, which is ''. */
+  async packageFolders(): Promise<string[]> {
+    const found = (await git(['ls-files', '-z', '--', ':(top,glob)**/package.json'], this.path)).split('\0').filter(Boolean).map((file) => path.dirname(file));
+    return [...new Set(['', ...found.filter((folder) => folder !== '.' && !folder.split('/').includes('node_modules'))])];
+  }
+
   async resolve(ref: string): Promise<string> {
     const branch = /^refs\/heads\/(.+)$/.exec(ref)?.[1];
     return (await git(['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], this.path).catch((error: unknown) => {
