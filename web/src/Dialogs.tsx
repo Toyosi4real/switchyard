@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { CHECK_LIMIT, type Project, type Task } from '../../shared/types.ts';
 import { api } from './api.ts';
 import { Kept } from './kept.ts';
-import { Dialog, SEND_KEYS, sendWithEnter } from './parts.tsx';
+import { Dialog, FixRounds, SEND_KEYS, sendWithEnter } from './parts.tsx';
 
 const MODELS = [
   ['claude-opus-5-6', 'Opus 5.6', 'For difficult work'],
@@ -77,7 +77,7 @@ export function RemoveProjectDialog({ project, tasks, onClose }: { project: Proj
   );
 }
 
-interface TaskForm { title: string; prompt: string; model: string; check: string; budget: string }
+interface TaskForm { title: string; prompt: string; model: string; check: string; budget: string; fixes: number }
 /** What was typed for a project's next task and not sent. Escape closes the dialog, and long instructions are too easily lost to it. */
 const unsent = new Kept<TaskForm>('switchyard.tasks');
 
@@ -86,11 +86,12 @@ export function NewTaskDialog({ project, claude, previous, copy, onClose, onAdde
     const like = copy ?? previous;
     // An earlier task may have used a model that is no longer offered, and then none would be chosen here.
     const model = MODELS.find(([id]) => id === like?.model)?.[0] ?? MODELS[0][0];
-    const fresh = { title: copy?.title ?? '', prompt: copy?.prompt ?? '', model, check: like?.check ?? '', budget: String(like?.budgetUsd ?? 2) };
-    return copy ? fresh : unsent.get(project.id) ?? fresh;
+    const fresh = { title: copy?.title ?? '', prompt: copy?.prompt ?? '', model, check: like?.check ?? '', budget: String(like?.budgetUsd ?? 2), fixes: like?.fixRounds ?? 0 };
+    return copy ? fresh : { ...fresh, ...unsent.get(project.id) };
   });
-  const set = (key: keyof typeof form) => (e: { target: { value: string } }) => { const next = { ...form, [key]: e.target.value }; setForm(next); if (!copy) unsent.set(project.id, next); };
-  const { busy, error, submit } = useSubmit(async () => { const task = await api.addTask({ projectId: project.id, title: form.title, prompt: form.prompt, agent: 'claude', model: form.model, check: form.check, budgetUsd: Number(form.budget) }); if (!copy) unsent.delete(project.id); onAdded(task); });
+  const change = (some: Partial<TaskForm>) => { const next = { ...form, ...some }; setForm(next); if (!copy) unsent.set(project.id, next); };
+  const set = (key: Exclude<keyof TaskForm, 'fixes'>) => (e: { target: { value: string } }) => change({ [key]: e.target.value });
+  const { busy, error, submit } = useSubmit(async () => { const task = await api.addTask({ projectId: project.id, title: form.title, prompt: form.prompt, agent: 'claude', model: form.model, check: form.check, budgetUsd: Number(form.budget), fixRounds: form.check.trim() ? form.fixes : 0 }); if (!copy) unsent.delete(project.id); onAdded(task); });
   return (
     <Dialog title="New task" intro={`An agent starts on it in its own copy of ${project.name}.`} onClose={onClose}>
       <form onSubmit={submit} onKeyDown={sendWithEnter}>
@@ -102,6 +103,7 @@ export function NewTaskDialog({ project, claude, previous, copy, onClose, onAdde
           <label>Check command <span className="quiet">(optional)</span><input value={form.check} onChange={set('check')} spellCheck={false} placeholder="npm test" /></label>
           <label>Spending limit per run<span className="prefix"><input type="number" value={form.budget} onChange={set('budget')} min="0.05" max="100" step="0.05" required /></span></label>
         </div>
+        <FixRounds value={form.check.trim() ? form.fixes : 0} disabled={!form.check.trim()} onChange={(fixes) => change({ fixes })} />
         {error && <p className="error" role="alert">{error}</p>}
         <div className="row end"><button type="button" onClick={onClose}>Cancel</button><button className="primary" disabled={busy} title={SEND_KEYS}>Start task</button></div>
       </form>

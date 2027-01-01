@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type RefCallback } from 'react';
-import { FORCE, ON_TRAIN, canBoard, canDo, canSetCheck, duration, isActive, isConflicted, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
+import { FIX_CHECK, FORCE, ON_TRAIN, canBoard, canDo, canSetCheck, duration, isActive, isConflicted, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
 import { api, useLoaded, useOutput } from './api.ts';
 import { Changes, type Comment } from './Changes.tsx';
 import { modelName } from './Dialogs.tsx';
 import { Kept } from './kept.ts';
 import { VERB, iconOf } from './Overview.tsx';
-import { Delta, Icon, SEND_KEYS, Signal, clock, lookOf, money, plural, sendWithEnter, stateOf, useNow } from './parts.tsx';
+import { Delta, FixRounds, Icon, SEND_KEYS, Signal, clock, lookOf, money, plural, sendWithEnter, stateOf, useNow } from './parts.tsx';
 
 type Tab = 'changes' | 'activity' | 'check';
 interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; dropped: number; clashes: Clash[]; sandboxed: boolean; /** Whether this is approved for the next train. Null while one is running. */ boarded: boolean | null; onBoard(on: boolean): Promise<unknown>; onBack(): void; onSelect(id: string): void; onCopy(): void }
-
-/** Sent together with the output of the check, which the server adds to whatever is asked of an agent whose check failed. */
-const FIX_CHECK = 'Make the check pass. Change a test only if the test itself is wrong.';
 
 /** A review in progress, kept while the reviewer looks at another task, such as the one this clashes with. */
 const drafts = new Kept<{ head: string; message: string; comments: Comment[] }>('switchyard.reviews');
@@ -83,6 +80,7 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
         <p className="facts">
           <span className="state"><Signal task={task} />{stateOf(task)}{took?.startsWith('for') && <span className="timer"> {took}</span>}</span>
           <span>{task.agent === 'demo' ? 'Demo agent' : modelName(task.model)}</span>
+          {!!task.fixesMade && (task.status === 'queued' || isActive(task.status)) && <span>Fixing its check, round {task.fixesMade} of {Math.max(task.fixesMade, task.fixRounds ?? 0)}</span>}
           {took?.startsWith('Took') && <span>{took}</span>}
           {task.costUsd > 0 && <span>{money(task.costUsd)} so far</span>}
           {task.stats && task.stats.files > 0 && <span>{plural(task.stats.files, 'file')}</span>}
@@ -223,6 +221,7 @@ function ActivityLog({ task, live, dropped }: { task: Task; live: LoggedActivity
 function CheckOutput({ task, sandboxed }: { task: Task; sandboxed: boolean }) {
   const printed = useOutput(task.id, task.status === 'checking' || (task.status === 'merging' && task.note !== ON_TRAIN));
   const end = useFollow(printed);
+  const [error, setError] = useState('');
   // While a merge is checked, that is what there is to see, and not how the change did on its own.
   const result = printed === null ? task.checkResult : null;
   return (
@@ -231,6 +230,8 @@ function CheckOutput({ task, sandboxed }: { task: Task; sandboxed: boolean }) {
         ? <p className={result ? (result.ok ? 'verdict good' : 'verdict bad') : 'verdict'}><strong>{result ? (result.ok ? 'Passed' : 'Failed') : 'Check'}</strong> <code>{task.check || 'The check'}</code> {result ? `${result.ok ? 'passed' : 'failed'} in ${(result.ms / 1000).toFixed(1)}s${result.where === 'merged' ? ', run on the merged result' : ''}` : task.status === 'checking' ? 'is running' : printed !== null ? 'is running on the merged result' : 'has not run yet'}</p>
         : <p className="verdict"><strong>No check</strong> Give a command that must succeed, and it runs on this work and again on the merged result.</p>}
       {canSetCheck(task.status) && <CheckCommand key={task.check} task={task} />}
+      {task.check && task.status !== 'merged' && task.status !== 'discarded' && <FixRounds value={task.fixRounds ?? 0} onChange={(n) => void api.setFixRounds(task.id, n).then(() => setError(''), (e: Error) => setError(e.message))} />}
+      {error && <p className="error" role="alert">{error}</p>}
       {printed !== null && <figure className="terminal" aria-busy="true"><figcaption>{task.check}</figcaption><pre>{printed || 'Nothing printed yet'}</pre><div ref={end} /></figure>}
       {result && <figure className="terminal"><figcaption>{task.check || 'check'}</figcaption><pre>{result.output || 'No output'}</pre></figure>}
       <p className="quiet">{sandboxed ? 'Checks run without network access and cannot read the rest of your home folder.' : 'Checks are not isolated on this system. They run with your own permissions.'}</p>

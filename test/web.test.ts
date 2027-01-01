@@ -212,6 +212,38 @@ test('an agent is shown why its check failed and asked to fix it, with one butto
   assert.deepEqual(page.errors, []);
 });
 
+test('a task that may fix its own check does so without a click, and stops at the limit', options, async (t) => {
+  const s = await setup(t);
+  let n = 0;
+  s.agent.behaviour['claude-opus-5-6'] = async (c) => { await write('a.txt', `${++n}\n`)(c); };
+  const page = await openPage(t, s);
+  const choose = (rounds: number): Promise<void> => page.run(`{ const box = document.querySelector('.fixes select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(box, '${rounds}'); box.dispatchEvent(new Event('change', { bubbles: true })); }`);
+  await page.click('New task');
+  await page.until(`document.activeElement.maxLength === 120`);
+  await page.type('Count to three');
+  await page.run(`document.querySelector('dialog textarea').focus()`);
+  await page.type('Count');
+  assert.equal(await page.run(`document.querySelector('.fixes select').disabled`), true, 'without a check there is nothing to fix');
+  await page.run(`document.querySelector('dialog input[placeholder="npm test"]').focus()`);
+  await page.type('grep -q 3 a.txt');
+  await page.until(`!document.querySelector('.fixes select').disabled`);
+  await choose(2);
+  await page.click('Start task');
+  await page.see('Merge into main');
+  const [task] = s.store.tasks();
+  assert.equal(s.store.task(task!.id)!.checkResult!.ok, true);
+  assert.equal(n, 3);
+
+  await page.click('Check');
+  await page.until(`document.querySelector('.fixes select')?.value === '2'`);
+  await choose(1);
+  await page.until(`document.querySelector('.fixes select').value === '1'`);
+  await s.engine.act(task!.id, 'revise', 'Count on');
+  await page.see('The check still fails after 1 automatic round, so it is back with you.');
+  assert.equal(n, 5);
+  assert.deepEqual(page.errors, []);
+});
+
 test('the keyboard opens the search, finds a task and stops it', options, async (t) => {
   const { store, engine, add, started, until, first } = await setup(t);
   add(hang, { title: 'Something else' });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { isConflicted, type Status, type Task } from '../../shared/types.ts';
+import { FIX_LIMIT, isConflicted, type Status, type Task } from '../../shared/types.ts';
 
 export const money = (usd: number): string => (usd === 0 ? '$0' : usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`);
 export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -82,6 +82,16 @@ export const sendWithEnter = (e: KeyboardEvent<HTMLFormElement>): void => {
   e.currentTarget.requestSubmit();
 };
 export const SEND_KEYS = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac') ? '⌘ Enter' : 'Ctrl Enter';
+
+/** What happens when a check fails: it waits for the person, or goes back to the agent a few times first. */
+export const FixRounds = ({ value, disabled, onChange }: { value: number; disabled?: boolean; onChange(rounds: number): void }) => (
+  <label className="fixes">If the check fails
+    <span><select value={value} disabled={disabled} onChange={(e) => onChange(Number(e.target.value))} aria-describedby="fixes-help">
+      {Array.from({ length: FIX_LIMIT + 1 }, (_, n) => <option key={n} value={n}>{n === 0 ? 'Leave it to me' : `Let the agent try to fix it, ${n === 1 ? 'once' : `up to ${n} times`}`}</option>)}
+    </select><Icon name="chevron" /></span>
+    <small className="quiet" id="fixes-help">Each try is a run of its own, with the same spending limit.</small>
+  </label>
+);
 
 /** The browser's own dialog, which handles focus, Escape and the page behind it. */
 export function Dialog({ title, intro, className, onClose, children }: { title: string; intro?: string; className?: string; onClose(): void; children: ReactNode }) {
