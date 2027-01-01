@@ -62,7 +62,7 @@ export class Engine {
     const aboard = new Set(trains.flatMap((t) => t.cars.map((c) => c.taskId)));
     for (const task of this.#store.withStatus('merging')) {
       // The merge may have finished just before the crash, so ask Git rather than guess.
-      if (!aboard.has(task.id)) void this.#settleMerge(task).catch(() => this.#store.update(task.id, { status: 'review', note: 'The merge was interrupted. Approve again.' }));
+      if (!aboard.has(task.id)) void this.#clearTrial(task).then(() => this.#settleMerge(task)).catch(() => this.#store.update(task.id, { status: 'review', note: 'The merge was interrupted. Approve again.' }));
     }
     for (const train of trains) void this.#settleTrain(train);
     void this.#sweep();
@@ -111,6 +111,16 @@ export class Engine {
     if (!landed) throw new GitError('Not merged');
     this.#store.update(task.id, { status: 'merged', note: '', finishedAt: Date.now() });
     await repo.removeWorktree(task.worktree, task.branch);
+  }
+
+  #trialOf = (task: Task): string => path.join(this.#dataDir, 'worktrees', `merge-${task.id}`);
+
+  /** Removes the copy in which the merged result of this task was checked. A crash can leave one behind, and Git will not reuse the folder. */
+  async #clearTrial(task: Task): Promise<void> {
+    const trial = this.#trialOf(task);
+    if (!await fs.access(trial).then(() => true, () => false)) return;
+    await this.#open(task).then(({ repo }) => repo.removeWorktree(trial), () => { /* without the repository there is only the folder */ });
+    await fs.rm(trial, { recursive: true, force: true });
   }
 
   async shutdown(): Promise<void> {
@@ -396,7 +406,7 @@ export class Engine {
   async #merge(task: Task, force: boolean): Promise<void> {
     const store = this.#store;
     const back = (note: string, extra: Partial<Task> = {}): void => { store.update(task.id, { status: 'review', note, mergeCommit: '', ...extra }); };
-    const trial = path.join(this.#dataDir, 'worktrees', `merge-${task.id}`);
+    const trial = this.#trialOf(task);
     try {
       const { project, repo } = await this.#open(task);
       const tip = await repo.resolve(`refs/heads/${project.target}`);
@@ -404,9 +414,7 @@ export class Engine {
       if (conflicts.length > 0) return back(conflictNote(project.target, conflicts));
       const commit = await repo.commitTree(tree, [tip, task.head], `Merge "${task.title}"`);
       if (task.check && !force && await repo.mergeBase(tip, task.head) !== tip) {
-        // A crash during an earlier attempt can leave this copy behind, and Git will not reuse the folder.
-        await repo.removeWorktree(trial);
-        await fs.rm(trial, { recursive: true, force: true });
+        await this.#clearTrial(task);
         await repo.addDetached(trial, commit);
         const result = await this.#check(task.check, trial, project, this.#closing.signal);
         if (this.#closing.signal.aborted) return back('Switchyard was closed during the merge. Approve again.');
@@ -421,7 +429,7 @@ export class Engine {
     } catch (error) {
       if (store.task(task.id)!.status === 'merging') back(error instanceof Error ? error.message : String(error));
     } finally {
-      await fs.access(trial).then(async () => (await this.#open(task)).repo.removeWorktree(trial), () => {});
+      await this.#clearTrial(task);
     }
   }
 

@@ -658,11 +658,14 @@ test('after a crash during a merge, asks Git whether it landed', async (t) => {
   store.update(landed.id, { status: 'merging', mergeCommit: git(repo, 'rev-parse', 'HEAD') });
   // Here the merged commit was made, but the branch never reached it.
   store.update(lost.id, { status: 'merging', mergeCommit: unmerged });
+  const trial = path.join(dataDir, 'worktrees', `merge-${lost.id}`);
+  await (await Repo.open(repo)).addDetached(trial, unmerged);
   const restarted = new Engine({ store, dataDir, agents: { claude: agent, demo: agent } });
   t.after(() => restarted.shutdown());
   restarted.recover();
   await until(landed.id, 'merged');
   assert.match((await until(lost.id, 'review')).note, /interrupted/);
+  await assert.rejects(fs.access(trial), 'the copy its merged result was checked in is gone');
   // Its copy and branch are cleared away just after it is marked as merged.
   while (git(repo, 'branch', '--list', 'switchyard/*').split('\n').length > 1) await sleep(10);
   await assert.rejects(fs.access(landed.worktree));
