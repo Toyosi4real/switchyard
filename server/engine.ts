@@ -266,6 +266,12 @@ export class Engine {
     return { project, repo: await Repo.open(project.path) };
   }
 
+  /** The agent's own copy. It is made for the first run, and made again from what was committed if someone deleted it. */
+  async #copyOf(task: Task, project: Project, repo: Repo): Promise<Worktree> {
+    const exists = await fs.access(task.worktree).then(() => true, () => false);
+    return exists ? await repo.worktree(task.worktree) : await repo.addWorktree(task.worktree, task.branch, await repo.resolve(`refs/heads/${project.target}`));
+  }
+
   async #run(id: string, signal: AbortSignal): Promise<void> {
     const store = this.#store;
     const { recheck = false } = store.task(id)!;
@@ -278,8 +284,7 @@ export class Engine {
     };
     try {
       const { project, repo } = await this.#open(task);
-      const exists = await fs.access(task.worktree).then(() => true, () => false);
-      const tree = exists ? await repo.worktree(task.worktree) : await repo.addWorktree(task.worktree, task.branch, await repo.resolve(`refs/heads/${project.target}`));
+      const tree = await this.#copyOf(task, project, repo);
       // A crash during a check leaves the lent packages linked into the copy, where the next commit would pick the link up.
       await takeBackPackages(project.path, task.worktree, await repo.packageFolders());
       if (stopped()) return;
@@ -415,7 +420,7 @@ export class Engine {
 
   async #resolve(task: Task): Promise<void> {
     const { project, repo } = await this.#open(task);
-    const tree: Worktree = await repo.worktree(task.worktree);
+    const tree = await this.#copyOf(task, project, repo);
     const files = await tree.startMerge(await repo.resolve(`refs/heads/${project.target}`));
     const broken = failing(task, 'merged');
     this.#store.update(task.id, {

@@ -674,6 +674,30 @@ test('work can still be discarded after the project folder was deleted or moved'
   await assert.rejects(fs.access(task.worktree), 'its copy does not stay behind in the data folder');
 });
 
+test('work goes on from what was committed after its copy was deleted or could not be made', async (t) => {
+  const { repo, engine, store, agent, add, until } = await setup(t);
+  const task = add(async (c) => { await write(c.resume ? 'b.txt' : 'a.txt', 'agent\n')(c); });
+  await until(task.id, 'review');
+  await fs.rm(task.worktree, { recursive: true });
+  await engine.act(task.id, 'revise', 'b.txt too');
+  await until(task.id, 'queued', 'running');
+  assert.equal((await until(task.id, 'review', 'failed')).note, '');
+  assert.deepEqual((await engine.diff(task.id)).map((f) => f.path), ['a.txt', 'b.txt']);
+  await fs.rm(task.worktree, { recursive: true });
+  await engine.act(task.id, 'resolve');
+  await until(task.id, 'review');
+  assert.equal(agent.prompts.length, 3);
+
+  // The first attempt at a copy got as far as the branch.
+  engine.setParallel(1);
+  const busy = add(hang);
+  const next = add(write('c.txt', 'x\n'));
+  git(repo, 'branch', next.branch, 'main');
+  await engine.act(busy.id, 'cancel');
+  assert.equal((await until(next.id, 'review', 'failed')).note, '');
+  assert.equal(store.task(next.id)!.stats!.files, 1);
+});
+
 test('no changes and thrown errors both end in a clear failure', async (t) => {
   const { add, until } = await setup(t);
   assert.match((await until(add(async () => {}).id, 'failed')).note, /without changing/);

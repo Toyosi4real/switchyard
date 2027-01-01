@@ -116,8 +116,11 @@ export class Repo {
     })).trim();
   }
 
+  /** A copy on a branch of its own. A branch that is there already, because the first attempt failed halfway or the folder was deleted since, is taken up as it is. */
   async addWorktree(dir: string, branch: string, base: string): Promise<Worktree> {
-    await git(['worktree', 'add', '--quiet', '-b', branch, dir, base], this.path);
+    const known = await this.resolve(`refs/heads/${branch}`).then(() => true, () => false);
+    if (known) await exec(['worktree', 'prune'], this.path);
+    await git(['worktree', 'add', '--quiet', ...(known ? [dir, branch] : ['-b', branch, dir, base])], this.path);
     return await this.worktree(dir);
   }
 
