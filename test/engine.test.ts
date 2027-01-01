@@ -480,6 +480,21 @@ test('a lost conversation is replaced by a new one that knows the task and what 
   assert.match(store.activity(task.id).map((a) => a.text).join('\n'), /no longer exists, so the agent starts a new one/);
 });
 
+test('an agent that was stopped can be told to go about it differently', async (t) => {
+  const { engine, store, agent, add, until, started } = await setup(t);
+  const task = add(async (c) => { if (c.resume && c.prompt.includes('sorted')) await write('a.txt', 'x\n')(c); else await hang(c); });
+  await started(task.id);
+  await engine.act(task.id, 'cancel');
+  await engine.act(task.id, 'revise', 'Use a map instead');
+  while (agent.prompts.length < 2) await sleep(5);
+  assert.deepEqual(agent.prompts[1], { prompt: 'Use a map instead', resume: true });
+  await engine.act(task.id, 'cancel');
+  await engine.act(task.id, 'revise', 'And keep it sorted');
+  await until(task.id, 'review');
+  assert.equal(agent.prompts[2]!.prompt, 'Use a map instead\n\nAnd keep it sorted', 'the first message may not have reached it');
+  assert.equal(store.task(task.id)!.followUp, '');
+});
+
 test('cancel, continue and discard', async (t) => {
   const { repo, engine, agent, add, started } = await setup(t);
   const task = add(hang);

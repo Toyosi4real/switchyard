@@ -58,6 +58,7 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
     setChosen(next);
     document.getElementById(`tab-${next}`)?.focus();
   };
+  const halted = canDo('retry', task.status);
   const feedback = [message.trim(), ...comments.map((c) => `${c.file}:${c.line}${c.side === 'old' ? ' before your change, a line you removed' : ''} (${c.quote.trim().slice(0, 120)})\n${c.text}`)].filter(Boolean).join('\n\n');
   const conflicted = isConflicted(task);
   // It passed alone and failed once combined, so its agent needs the other work before it can fix anything.
@@ -117,7 +118,7 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
       {canDo('revise', task.status) && (
         <form className="reply" onKeyDown={sendWithEnter} onSubmit={(e) => { e.preventDefault(); if (feedback && busy === null) void act('revise', feedback); }}>
           <label><span className="sr">Ask for changes</span>
-            <textarea rows={2} value={message} onChange={(e) => setMessage(e.target.value)} placeholder={tab === 'changes' && task.stats?.files ? 'Ask for changes, or select a line above to comment on it' : 'Ask for changes'} />
+            <textarea rows={2} value={message} onChange={(e) => setMessage(e.target.value)} placeholder={halted ? 'Say what it should do differently, and it carries on from there' : tab === 'changes' && task.stats?.files ? 'Ask for changes, or select a line above to comment on it' : 'Ask for changes'} />
           </label>
           <button className="primary" disabled={!feedback || busy !== null} title={SEND_KEYS}><Icon name="send" />{comments.length ? `Send with ${comments.length} comment${comments.length > 1 ? 's' : ''}` : 'Send to agent'}</button>
         </form>

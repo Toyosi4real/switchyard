@@ -361,7 +361,8 @@ export class Engine {
         return this.pump();
       case 'revise':
         if (!message.trim()) throw new UserError('Say what should change');
-        this.#store.update(id, { status: 'queued', note: '', followUp: message.trim() });
+        // What an agent was to be told when it was stopped may never have reached it, and a conflict it was asked to resolve is still there.
+        this.#store.update(id, { status: 'queued', note: '', recheck: false, followUp: [task.status === 'review' ? '' : task.followUp, message.trim()].filter(Boolean).join('\n\n') });
         return this.pump();
       case 'recheck':
         // For a check that failed for no fault of the change: a test that sometimes fails, or a tool that was missing.

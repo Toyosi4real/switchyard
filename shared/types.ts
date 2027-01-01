@@ -164,7 +164,7 @@ export const FORCE = 'merge-anyway';
 const ALLOWED: Record<Action, readonly Status[]> = {
   cancel: ['queued', 'running', 'checking', 'merging'],
   retry: ['failed', 'interrupted', 'cancelled'],
-  revise: ['review', 'failed'],
+  revise: ['review', 'failed', 'interrupted', 'cancelled'],
   recheck: ['review'],
   approve: ['review'],
   resolve: ['review'],
