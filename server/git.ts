@@ -73,6 +73,13 @@ export function gitProblem(version: string | null): string | null {
 
 export const gitVersion = (): Promise<string | null> => start(['--version'], process.cwd(), {}).then((o) => (o.code === 0 ? o.stdout.trim() : null), () => null);
 
+/** Why Git would not open a folder, in words that say what to do about it. */
+export function unopened(said: string, dir: string): string {
+  if (said.includes('dubious ownership')) return `Git does not trust ${dir}, because it belongs to another user of this computer. If you trust it, run this and try again: git config --global --add safe.directory '${dir}'`;
+  if (said.includes('must be run in a work tree')) return 'That repository has no files checked out. Open a folder that holds a working copy of it.';
+  return 'That folder is not a Git repository';
+}
+
 /** The user's own repository. */
 export class Repo {
   readonly path: string;
@@ -82,7 +89,7 @@ export class Repo {
   static async open(dir: string): Promise<Repo> {
     if (!path.isAbsolute(dir)) throw new GitError('Enter the full path of the folder');
     if (!await access(dir).then(() => true, () => false)) throw new GitError(`There is no folder at ${dir}. If it was moved, move it back or open it again where it is now.`);
-    const top = (await git(['rev-parse', '--show-toplevel'], dir).catch(() => { throw new GitError('That folder is not a Git repository'); })).trim();
+    const top = (await git(['rev-parse', '--show-toplevel'], dir).catch((error: unknown) => { throw new GitError(unopened(String(error), dir)); })).trim();
     const common = (await git(['rev-parse', '--path-format=absolute', '--git-common-dir'], top)).trim();
     return new Repo(top, common);
   }

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Engine, checkMinutes } from '../server/engine.ts';
-import { Repo } from '../server/git.ts';
+import { Repo, unopened } from '../server/git.ts';
 import { FORCE } from '../shared/types.ts';
 import { canSandbox } from '../server/process.ts';
 import { git, hang, setup, write } from './helpers.ts';
@@ -42,6 +42,9 @@ test('explains why a folder cannot be opened as a project', async (t) => {
   await assert.rejects(engine.addProject(''), /full path/);
   await assert.rejects(engine.addProject(root), /not a Git repository/);
   await assert.rejects(engine.addProject(path.join(root, 'nowhere')), /no folder at .*nowhere/);
+  git(root, 'init', '-q', '--bare', 'bare.git');
+  await assert.rejects(engine.addProject(path.join(root, 'bare.git')), /no files checked out/);
+  assert.match(unopened("fatal: detected dubious ownership in repository at '/srv/app'", '/srv/app'), /safe\.directory '\/srv\/app'$/);
   const empty = path.join(root, 'empty');
   await fs.mkdir(empty);
   git(empty, 'init', '-q', '-b', 'main');
