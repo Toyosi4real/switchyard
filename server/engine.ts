@@ -14,8 +14,8 @@ import { runTrain } from './train.ts';
 /** A mistake the person can fix. Its message is shown to them as it is. */
 export class UserError extends Error {}
 
-// Trimmed after shortening, because the cut can land just after a hyphen.
-const slug = (title: string): string => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 40).replace(/-$/, '') || 'task';
+// Accents are taken off their letters, which would otherwise be lost with them. Trimmed after shortening, because the cut can land just after a hyphen.
+const slug = (title: string): string => title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 40).replace(/-$/, '') || 'task';
 const CHECK_MINUTES = 5;
 
 /** How long a check may run, from the SWITCHYARD_CHECK_MINUTES setting. Throws a message for the person if it makes no sense. */

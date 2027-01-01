@@ -266,7 +266,8 @@ test('branch names are made from the title and stay tidy', async (t) => {
   assert.equal(name('Fix the login redirect!'), 'switchyard/fix-the-login-redirect');
   assert.equal(name(`${'a'.repeat(39)} and more`), `switchyard/${'a'.repeat(39)}`, 'a long title is not cut just after a hyphen');
   assert.equal(name(`${'a'.repeat(40)} and more`), `switchyard/${'a'.repeat(40)}`);
-  assert.equal(name('  ¿Qué?  '), 'switchyard/qu');
+  assert.equal(name('  ¿Qué?  '), 'switchyard/que');
+  assert.equal(name('Ändere die Übersicht'), 'switchyard/andere-die-ubersicht');
   assert.equal(name('日本語'), 'switchyard/task');
 });
 
