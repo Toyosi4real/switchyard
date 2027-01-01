@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { CHECK_LIMIT, type Project, type Task } from '../../shared/types.ts';
 import { api } from './api.ts';
+import { Kept } from './kept.ts';
 import { Dialog, SEND_KEYS, sendWithEnter } from './parts.tsx';
 
 const MODELS = [
@@ -75,7 +76,7 @@ export function RemoveProjectDialog({ project, tasks, onClose }: { project: Proj
 
 interface TaskForm { title: string; prompt: string; model: string; check: string; budget: string }
 /** What was typed for a project's next task and not sent. Escape closes the dialog, and long instructions are too easily lost to it. */
-const unsent = new Map<string, TaskForm>();
+const unsent = new Kept<TaskForm>('switchyard.tasks');
 
 export function NewTaskDialog({ project, claude, previous, onClose, onAdded }: { project: Project; claude: boolean; previous?: Task; onClose(): void; onAdded(t: Task): void }) {
   const [form, setForm] = useState<TaskForm>(() => unsent.get(project.id) ?? { title: '', prompt: '', model: previous?.model ?? MODELS[0][0], check: previous?.check ?? '', budget: String(previous?.budgetUsd ?? 2) });

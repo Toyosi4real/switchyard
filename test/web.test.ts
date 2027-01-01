@@ -114,6 +114,30 @@ test('a mistyped check is corrected on finished work, which is then checked agai
   assert.deepEqual(page.errors, []);
 });
 
+test('a half-written review and a half-written task survive a reload', options, async (t) => {
+  const s = await setup(t);
+  const task = s.add(write('a.txt', 'one\nTWO\nthree\n'));
+  await s.until(task.id, 'review');
+  const page = await openPage(t, s, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
+  await page.click('Comment on line 2');
+  await page.until(`document.activeElement.ariaLabel === 'Comment'`);
+  await page.type('Use a digit');
+  await page.press('Enter', 'Meta');
+  await page.run(`document.querySelector('.reply textarea').focus()`);
+  await page.type('Nearly there');
+  await page.click('New task');
+  await page.until(`document.activeElement.maxLength === 120`);
+  await page.type('Next idea');
+  await page.run('window.old = true');
+  await page.send('Page.reload');
+  await page.until(`!window.old && document.querySelector('.reply textarea')?.value === 'Nearly there'`);
+  await page.see('Use a digit');
+  await page.see('Send with 1 comment');
+  await page.click('New task');
+  await page.until(`document.activeElement.value === 'Next idea'`);
+  assert.deepEqual(page.errors, []);
+});
+
 test('the keyboard opens the search, finds a task and stops it', options, async (t) => {
   const { store, engine, add, started, until, first } = await setup(t);
   add(hang, { title: 'Something else' });

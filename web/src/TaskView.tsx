@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { FORCE, ON_TRAIN, canBoard, canDo, canSetCheck, duration, isActive, isConflicted, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
 import { api, useLoaded, useOutput } from './api.ts';
 import { Changes, type Comment } from './Changes.tsx';
+import { Kept } from './kept.ts';
 import { VERB, iconOf } from './Overview.tsx';
 import { Delta, Icon, SEND_KEYS, Signal, clock, lookOf, money, plural, sendWithEnter, stateOf, useNow } from './parts.tsx';
 
@@ -9,7 +10,7 @@ type Tab = 'changes' | 'activity' | 'check';
 interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; dropped: number; clashes: Clash[]; sandboxed: boolean; /** Whether this is approved for the next train. Null while one is running. */ boarded: boolean | null; onBoard(on: boolean): void; onBack(): void; onSelect(id: string): void }
 
 /** A review in progress, kept while the reviewer looks at another task, such as the one this clashes with. */
-const drafts = new Map<string, { head: string; message: string; comments: Comment[] }>();
+const drafts = new Kept<{ head: string; message: string; comments: Comment[] }>('switchyard.reviews');
 
 export function TaskView({ task, project, tasks, live, dropped, clashes, sandboxed, boarded, onBoard, onBack, onSelect }: Props) {
   const [chosen, setChosen] = useState<Tab | null>(null);
