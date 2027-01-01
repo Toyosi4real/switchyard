@@ -1,17 +1,19 @@
 import { useState, type KeyboardEvent } from 'react';
-import type { Task } from '../../shared/types.ts';
+import type { Project, Task } from '../../shared/types.ts';
 import { Dialog, Icon, Signal, stateOf, type IconName } from './parts.tsx';
 
 export interface Command { name: string; icon: IconName; run(): void }
 
-/** Jump to any task, or start anything, from the keyboard. */
-export function Palette({ tasks, commands, onSelect, onClose }: { tasks: Task[]; commands: Command[]; onSelect(id: string): void; onClose(): void }) {
+/** Jump to any task of any project, or start anything, from the keyboard. */
+export function Palette({ tasks, projects, project, commands, onSelect, onClose }: { tasks: Task[]; projects: Project[]; /** The one that is open. Its tasks come first. */ project: Project; commands: Command[]; onSelect(task: Task): void; onClose(): void }) {
   const [query, setQuery] = useState('');
   const [at, setAt] = useState(0);
   const has = (text: string): boolean => query.toLowerCase().split(/\s+/).every((w) => text.toLowerCase().includes(w));
+  const home = (t: Task): string => (t.projectId === project.id ? '' : projects.find((p) => p.id === t.projectId)?.name ?? '');
+  const found = tasks.filter((t) => has(`${t.title} ${stateOf(t)} ${home(t)}`)).reverse();
   const rows = [
     ...commands.filter((c) => has(c.name)).map((c) => ({ key: c.name, icon: <Icon name={c.icon} />, name: c.name, hint: '', run: c.run })),
-    ...tasks.filter((t) => has(`${t.title} ${stateOf(t)}`)).reverse().slice(0, 30).map((t) => ({ key: t.id, icon: <Signal task={t} />, name: t.title, hint: stateOf(t), run: () => onSelect(t.id) })),
+    ...[...found.filter((t) => !home(t)), ...found.filter(home)].slice(0, 30).map((t) => ({ key: t.id, icon: <Signal task={t} />, name: t.title, hint: [home(t), stateOf(t)].filter(Boolean).join(', '), run: () => onSelect(t) })),
   ];
   const run = (i: number): void => { const row = rows[i]; if (row) { onClose(); row.run(); } };
   const keys = (e: KeyboardEvent): void => {

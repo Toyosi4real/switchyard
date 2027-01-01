@@ -196,7 +196,7 @@ function Workspace({ state }: { state: AppState }) {
       {dialog === 'project' && <ProjectDialog onClose={() => setDialog(null)} onAdded={choose} />}
       {dialog === 'settings' && <ProjectSettingsDialog project={project} usual={state.checkMinutes} onClose={() => setDialog(null)} />}
       {dialog === 'remove' && <RemoveProjectDialog project={project} tasks={tasks} onClose={() => setDialog(null)} />}
-      {dialog === 'search' && <Palette tasks={tasks} onSelect={setTaskId} onClose={() => setDialog(null)} commands={[
+      {dialog === 'search' && <Palette tasks={state.tasks} projects={state.projects} project={project} onSelect={(t) => route.go(t.projectId, t.id)} onClose={() => setDialog(null)} commands={[
         { name: 'New task', icon: 'plus', run: () => setDialog('task') },
         { name: 'Overview', icon: 'merge', run: () => setTaskId(null) },
         ...(boarded.length > 0 ? [{ name: `Start the merge train with ${boarded.length} approved`, icon: 'train' as const, run: startTrain }] : []),

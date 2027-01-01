@@ -405,6 +405,25 @@ test('the map makes room for waiting work before stopped work', options, async (
   assert.deepEqual(page.errors, []);
 });
 
+test('the search finds tasks of every project, those of the open one first', options, async (t) => {
+  const s = await setup(t);
+  git(s.repo, 'branch', 'release');
+  const other = await s.engine.addProject(s.repo, 'release');
+  s.add(hang, { title: 'Login here' });
+  const there = s.add(hang, { title: 'Login there', projectId: other.id });
+  const page = await openPage(t, s, `#/${s.project.id.slice(0, 8)}`);
+  await page.press('k', 'Meta');
+  await page.until(`document.activeElement.role === 'combobox'`);
+  await page.type('login');
+  const rows = `[...document.querySelectorAll('[role=option] .title')].map((x) => x.textContent).join()`;
+  await page.until(`${rows} === 'Login here,Login there'`);
+  await page.press('ArrowDown');
+  await page.press('Enter');
+  await page.until(`document.querySelector('h1').innerText === 'Login there'`);
+  assert.equal(await page.run('location.hash'), `#/${other.id.slice(0, 8)}/${there.id.slice(0, 8)}`);
+  assert.deepEqual(page.errors, []);
+});
+
 test('work that waits in another project is not out of sight', options, async (t) => {
   const s = await setup(t);
   git(s.repo, 'branch', 'release');
