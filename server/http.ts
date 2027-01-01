@@ -59,6 +59,7 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
     switch (route) {
       case 'GET state': return { seq: store.lastSeq(), db: store.id, projects: store.projects(), tasks: store.tasks(), settings: store.settings(), trains: store.trains(), claudeVersion, sandboxed: canSandbox, checkMinutes: engine.checkMinutes } satisfies Snapshot;
       case 'GET tasks/:id/activity': return store.activity(id!);
+      case 'GET tasks/:id/output': return { output: engine.output(id!) };
       case 'GET tasks/:id/diff': return await engine.diff(id!);
       case 'GET projects/:id/clashes': return await engine.clashes(id!);
       case 'POST projects': { const b = await readJson(req); return await engine.addProject(text(b.path), text(b.target)); }

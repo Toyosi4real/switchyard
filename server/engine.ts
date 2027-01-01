@@ -41,6 +41,8 @@ export class Engine {
   readonly #clashCache = new Map<string, string[]>();
   /** How the person stops each merge that is under way or waiting for its turn, by task. */
   readonly #merges = new Map<string, AbortController>();
+  /** What the check of each task has printed so far, while it runs. */
+  readonly #output = new Map<string, () => string>();
   /** How the person stops each train that is running. */
   readonly #trains = new Map<string, AbortController>();
   #stopping = false;
@@ -318,7 +320,7 @@ export class Engine {
       if (task.check) {
         store.update(id, { status: 'checking' });
         // Whatever the check wrote, such as a report or an updated snapshot, is not the agent's work and must not end up in its next commit.
-        const result = await this.#check(task.check, task.worktree, project, signal).finally(() => tree.restore(task.head));
+        const result = await this.#check(task.check, task.worktree, project, signal, id).finally(() => tree.restore(task.head));
         if (stopped()) return;
         store.log({ taskId: id, kind: 'system', text: result.ok ? 'The check passed' : 'The check failed' });
         store.update(id, { checkResult: { ...result, where: 'branch' } });
@@ -339,7 +341,7 @@ export class Engine {
   }
 
   /** Dependencies are not in Git, so the project's own node_modules is lent to the check, read-only. */
-  async #check(command: string, cwd: string, project: Project, signal: AbortSignal): Promise<{ ok: boolean; output: string; ms: number }> {
+  async #check(command: string, cwd: string, project: Project, signal: AbortSignal, id = ''): Promise<{ ok: boolean; output: string; ms: number }> {
     // Read now, because the limit may have been raised since this task or train set off.
     const minutes = this.#store.project(project.id)?.checkMinutes ?? this.checkMinutes;
     const tmp = await fs.mkdtemp(path.join(this.#dataDir, 'check-'));
@@ -347,8 +349,9 @@ export class Engine {
     const link = path.join(cwd, 'node_modules');
     const lent = await fs.access(modules).then(() => fs.symlink(modules, link)).then(() => true, () => false);
     try {
-      return await runCheck(command, { cwd, tmp, readable: lent ? [modules] : [], timeoutMs: minutes * 60_000, timeoutHint: 'To allow more time, raise the limit in the settings of this project, then run the check again.', signal, mark: { text: path.basename(tmp), started: (pid) => writeFileSync(`${tmp}.pid`, String(pid)) } });
+      return await runCheck(command, { cwd, tmp, readable: lent ? [modules] : [], timeoutMs: minutes * 60_000, timeoutHint: 'To allow more time, raise the limit in the settings of this project, then run the check again.', signal, mark: { text: path.basename(tmp), started: (pid) => writeFileSync(`${tmp}.pid`, String(pid)) }, watch: (read) => { if (id) this.#output.set(id, read); } });
     } finally {
+      this.#output.delete(id);
       if (lent) await fs.unlink(link).catch(() => { /* the check removed it */ });
       await fs.rm(tmp, { recursive: true, force: true });
       await fs.rm(`${tmp}.pid`, { force: true });
@@ -443,7 +446,7 @@ export class Engine {
       if (task.check && !force && await repo.mergeBase(tip, task.head) !== tip) {
         await this.#clearTrial(task);
         await repo.addDetached(trial, commit);
-        const result = await this.#check(task.check, trial, project, AbortSignal.any([stop, this.#closing.signal]));
+        const result = await this.#check(task.check, trial, project, AbortSignal.any([stop, this.#closing.signal]), task.id);
         if (this.#closing.signal.aborted) return back('Switchyard was closed during the merge. Approve again.');
         if (!result.ok && !stop.aborted) return back(`This works alone, but the check fails once it is combined with ${project.target}.`, { checkResult: { ...result, where: 'merged' } });
       }
@@ -523,6 +526,9 @@ export class Engine {
   async idle(projectId: string): Promise<void> {
     await this.#mergeQueues.get(projectId)?.catch(() => {});
   }
+
+  /** What the check of this task has printed until now. Null when none is running. */
+  output(id: string): string | null { return this.#output.get(id)?.() ?? null; }
 
   async diff(id: string): Promise<FileDiff[]> {
     const task = this.#store.task(id);

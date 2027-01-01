@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type RefCallback } from 'react';
 import { FORCE, ON_TRAIN, canBoard, canDo, canSetCheck, duration, isActive, isConflicted, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
-import { api, useLoaded } from './api.ts';
+import { api, useLoaded, useOutput } from './api.ts';
 import { Changes, type Comment } from './Changes.tsx';
 import { VERB, iconOf } from './Overview.tsx';
 import { Delta, Icon, SEND_KEYS, Signal, clock, lookOf, money, plural, sendWithEnter, stateOf, useNow } from './parts.tsx';
@@ -157,6 +157,20 @@ function Spoken({ latest }: { latest: LoggedActivity | undefined }) {
   return <p className="sr" role="status">{said && (said.kind === 'tool' ? `${VERB[said.tool ?? ''] ?? said.tool} ${said.file ?? said.text}` : said.text.slice(0, 300))}</p>;
 }
 
+/** Marks the end of something that grows. It is kept in view as `length` changes, unless the reader has scrolled away from it. */
+function useFollow(length: unknown): RefCallback<HTMLElement> {
+  const end = useRef<HTMLElement>(null);
+  const follow = useRef(true);
+  useEffect(() => { if (follow.current) end.current?.scrollIntoView({ block: 'end' }); }, [length]);
+  return useCallback((element) => {
+    end.current = element;
+    if (!element) return;
+    const watcher = new IntersectionObserver(([entry]) => { follow.current = entry!.isIntersecting; }, { rootMargin: '80px' });
+    watcher.observe(element);
+    return () => { end.current = null; watcher.disconnect(); };
+  }, []);
+}
+
 function ActivityLog({ task, live, dropped }: { task: Task; live: LoggedActivity[]; dropped: number }) {
   // What was loaded and what has arrived since must meet. Once older arrivals are dropped, they are loaded again.
   const { data: loaded, error } = useLoaded(`${task.id}:${dropped}`, () => api.activity(task.id));
@@ -170,15 +184,7 @@ function ActivityLog({ task, live, dropped }: { task: Task; live: LoggedActivity
   }, [data, live, task.id]);
   // Only what happens while the page is open is news. The history was there to be read all along.
   const latest = live.findLast((a) => a.taskId === task.id && a.kind !== 'you' && a.seq > opened.current);
-  const end = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  useEffect(() => { if (follow.current) end.current?.scrollIntoView({ block: 'end' }); }, [items.length]);
-  useEffect(() => {
-    // Keep up with new activity unless the reader has scrolled away from the end.
-    const watcher = new IntersectionObserver(([entry]) => { follow.current = entry!.isIntersecting; }, { rootMargin: '80px' });
-    if (end.current) watcher.observe(end.current);
-    return () => watcher.disconnect();
-  }, []);
+  const end = useFollow(items.length);
   return (
     <>
       <ol className="log">
@@ -200,13 +206,17 @@ function ActivityLog({ task, live, dropped }: { task: Task; live: LoggedActivity
 }
 
 function CheckOutput({ task, sandboxed }: { task: Task; sandboxed: boolean }) {
-  const result = task.checkResult;
+  const printed = useOutput(task.id, task.status === 'checking' || (task.status === 'merging' && task.note !== ON_TRAIN));
+  const end = useFollow(printed);
+  // While a merge is checked, that is what there is to see, and not how the change did on its own.
+  const result = printed === null ? task.checkResult : null;
   return (
     <div className="check">
       {task.check || result
-        ? <p className={result ? (result.ok ? 'verdict good' : 'verdict bad') : 'verdict'}><strong>{result ? (result.ok ? 'Passed' : 'Failed') : 'Check'}</strong> <code>{task.check || 'The check'}</code> {result ? `${result.ok ? 'passed' : 'failed'} in ${(result.ms / 1000).toFixed(1)}s${result.where === 'merged' ? ', run on the merged result' : ''}` : task.status === 'checking' ? 'is running' : 'has not run yet'}</p>
+        ? <p className={result ? (result.ok ? 'verdict good' : 'verdict bad') : 'verdict'}><strong>{result ? (result.ok ? 'Passed' : 'Failed') : 'Check'}</strong> <code>{task.check || 'The check'}</code> {result ? `${result.ok ? 'passed' : 'failed'} in ${(result.ms / 1000).toFixed(1)}s${result.where === 'merged' ? ', run on the merged result' : ''}` : task.status === 'checking' ? 'is running' : printed !== null ? 'is running on the merged result' : 'has not run yet'}</p>
         : <p className="verdict"><strong>No check</strong> Give a command that must succeed, and it runs on this work and again on the merged result.</p>}
       {canSetCheck(task.status) && <CheckCommand key={task.check} task={task} />}
+      {printed !== null && <figure className="terminal" aria-busy="true"><figcaption>{task.check}</figcaption><pre>{printed || 'Nothing printed yet'}</pre><div ref={end} /></figure>}
       {result && <figure className="terminal"><figcaption>{task.check || 'check'}</figcaption><pre>{result.output || 'No output'}</pre></figure>}
       <p className="quiet">{sandboxed ? 'Checks run without network access and cannot read the rest of your home folder.' : 'Checks are not isolated on this system. They run with your own permissions.'}</p>
     </div>

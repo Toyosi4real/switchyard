@@ -75,6 +75,28 @@ test('an approval is for the version that was seen, and is kept while looking at
   assert.deepEqual(page.errors, []);
 });
 
+test('what a check prints can be read while it runs, on the change and on the merged result', options, async (t) => {
+  const s = await setup(t);
+  // Prints something, then waits for a file to appear beside it.
+  const task = s.add(write('a.txt', 'x\n'), { check: 'echo "$(cat b.txt): building"; while [ ! -f go ]; do sleep 0.05; done; echo $((6 * 7)) tests' });
+  await s.until(task.id, 'checking');
+  const page = await openPage(t, s, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
+  await page.click('Check');
+  await page.see('bee: building');
+  assert.equal(await page.run(`document.body.innerText.includes('42 tests')`), false);
+  await fs.writeFile(path.join(task.worktree, 'go'), '');
+  await page.see('42 tests');
+  await fs.writeFile(path.join(s.repo, 'b.txt'), 'merged\n');
+  git(s.repo, 'commit', '-qam', 'later');
+  await page.click('Merge into main');
+  await page.see('is running on the merged result');
+  await page.see('merged: building');
+  await fs.writeFile(path.join(path.dirname(task.worktree), `merge-${task.id}`, 'go'), '');
+  await s.until(task.id, 'merged');
+  assert.equal(s.engine.output(task.id), null);
+  assert.deepEqual(page.errors, []);
+});
+
 test('a mistyped check is corrected on finished work, which is then checked again', options, async (t) => {
   const s = await setup(t);
   const task = s.add(write('a.txt', 'x\n'), { check: 'tets -f a.txt' });

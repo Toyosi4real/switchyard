@@ -20,6 +20,7 @@ export const api = {
   act: (id: string, action: Action, message = '') => request(`/api/tasks/${id}/${action}`, { message }),
   setCheck: (id: string, check: string) => request(`/api/tasks/${id}/check`, { check }),
   activity: (id: string) => request<LoggedActivity[]>(`/api/tasks/${id}/activity`),
+  output: (id: string) => request<{ output: string | null }>(`/api/tasks/${id}/output`),
   diff: (id: string) => request<FileDiff[]>(`/api/tasks/${id}/diff`),
   startTrain: (projectId: string, taskIds: string[]) => request<Train>('/api/trains', { projectId, taskIds }),
   stopTrain: (id: string) => request(`/api/trains/${id}/stop`, {}),
@@ -95,6 +96,24 @@ export function useLoaded<T>(key: string, load: () => Promise<T>): { data: T | n
     return () => { current = false; };
   }, [key]); // eslint-disable-line -- `key` stands for everything `load` depends on
   return result.key === key ? result : { data: null, error: null };
+}
+
+/** What a running check has printed so far, asked for again every second while `on`. Null when there is nothing to show. */
+export function useOutput(id: string, on: boolean): string | null {
+  const [output, setOutput] = useState<string | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let current = true;
+    const ask = (): void => void api.output(id).then((answer) => answer.output, () => null).then((next) => {
+      if (!current) return;
+      setOutput(next);
+      timer = setTimeout(ask, 1000);
+    });
+    ask();
+    return () => { current = false; clearTimeout(timer); setOutput(null); };
+  }, [id, on]);
+  return output;
 }
 
 /** Follows a value that can change many times a second, at most once every `ms`, and never sooner than that after a change. */

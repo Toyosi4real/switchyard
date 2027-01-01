@@ -52,7 +52,7 @@ function profile(workdir: string, tmp: string, readable: string[]): string {
 // because that is where pnpm, yarn, make and other test runners usually live. The rest of the user's PATH stays out.
 const CHECK_PATH = [...new Set([path.dirname(realpathSync(process.execPath)), nodePrefix + '/bin', '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'])].join(':');
 
-export interface RunOptions { cwd: string; tmp: string; readable: string[]; timeoutMs: number; /** Added to the output of a check that ran out of time: what the person can do about it. */ timeoutHint?: string; signal: AbortSignal; /** Put on the command line, so that the check can be recognised after a crash, and told the number of its process. */ mark?: { text: string; started(pid: number): void } }
+export interface RunOptions { cwd: string; tmp: string; readable: string[]; timeoutMs: number; /** Added to the output of a check that ran out of time: what the person can do about it. */ timeoutHint?: string; signal: AbortSignal; /** Put on the command line, so that the check can be recognised after a crash, and told the number of its process. */ mark?: { text: string; started(pid: number): void }; /** Given a way to read what the check has printed so far. */ watch?(read: () => string): void }
 const MAX_OUTPUT = 60_000;
 
 /** What a terminal would be left showing: no colour codes, and only the last state of a line that kept rewriting itself. */
@@ -81,6 +81,8 @@ export async function runCheck(command: string, o: RunOptions): Promise<{ ok: bo
       output += text;
       if (output.length > MAX_OUTPUT) { cut = true; output = output.slice(-MAX_OUTPUT); }
     };
+    const soFar = (): string => [cut ? '[The start of the output is not shown]' : '', settled(output).trimEnd()].filter(Boolean).join('\n');
+    o.watch?.(soFar);
     const stop = (why: string) => (): void => { reason ||= why; if (child.pid) killGroup(child.pid); };
     const timer = setTimeout(stop(`Stopped after ${Math.round(o.timeoutMs / 1000)} seconds${o.timeoutHint ? `. ${o.timeoutHint}` : ''}`), o.timeoutMs);
     const onAbort = stop('Cancelled');
@@ -92,7 +94,7 @@ export async function runCheck(command: string, o: RunOptions): Promise<{ ok: bo
     const finish = (code: number | null, extra = ''): void => {
       clearTimeout(timer);
       o.signal.removeEventListener('abort', onAbort);
-      resolve({ ok: code === 0 && !reason, output: [cut ? '[The start of the output is not shown]' : '', settled(output).trimEnd(), reason || extra].filter(Boolean).join('\n'), ms: Math.round(performance.now() - started) });
+      resolve({ ok: code === 0 && !reason, output: [soFar(), reason || extra].filter(Boolean).join('\n'), ms: Math.round(performance.now() - started) });
     };
     child.on('error', (e) => finish(null, e.message));
     child.on('close', (code) => finish(code));
