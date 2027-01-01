@@ -85,6 +85,14 @@ server.listen(port, '127.0.0.1', () => {
   console.log(`Switchyard is running at http://localhost:${port}`);
 });
 
+// A disk that is full, for one, ends up here. Without this the agents would go on working, and costing money, with nobody to hear of it.
+process.on('uncaughtException', (error) => {
+  console.error(error);
+  console.error('Switchyard had to stop, and stopped its agents. Start it again to carry on.');
+  engine.abandon();
+  process.exit(1);
+});
+
 let closing = false;
 // Closing the terminal window sends a hangup, and by then there is nothing left to write to. Agents run in groups
 // of their own, so without this they would carry on, unseen and at the person's expense.

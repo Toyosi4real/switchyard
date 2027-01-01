@@ -134,10 +134,15 @@ export class Engine {
     await fs.rm(trial, { recursive: true, force: true });
   }
 
-  async shutdown(): Promise<void> {
+  /** For when nothing can be written down any more. What is running is stopped at once, and the next start sorts out the rest. */
+  abandon(): void {
     this.#stopping = true;
     this.#closing.abort();
     for (const { controller } of this.#running.values()) controller.abort();
+  }
+
+  async shutdown(): Promise<void> {
+    this.abandon();
     await Promise.allSettled([...this.#running.values()].map((r) => r.done));
     await Promise.allSettled(this.#mergeQueues.values());
   }

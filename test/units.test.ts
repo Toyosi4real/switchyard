@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { MERGE_STOPPED, ON_TRAIN, conflictNote, duration, type AppEvent, type Status, type Task, type Train } from '../shared/types.ts';
 import { ClaudeAgent, claudeArgs, interpret } from '../server/agents/claude.ts';
@@ -426,6 +427,36 @@ test('closing the terminal stops the agents too', { timeout: 120_000 }, async (t
   child.kill('SIGHUP');
   assert.equal(await gone, 0);
   assert.throws(() => process.kill(agent, 0), /ESRCH/);
+});
+
+test('an error that ends Switchyard ends its agents too', { timeout: 120_000 }, async (t) => {
+  const { root, repo } = await setup(t);
+  const bin = path.join(root, 'bin');
+  const home = path.join(root, 'home');
+  const pidFile = path.join(root, 'agent.pid');
+  await fs.mkdir(bin);
+  // Has something to say all the time.
+  const line = '{"type":"assistant","message":{"content":[{"type":"text","text":"x"}]}}';
+  await fs.writeFile(path.join(bin, 'claude'), `#!/bin/sh\n[ "$1" = --version ] && { echo test; exit; }\necho $$ > '${pidFile}.new' && mv '${pidFile}.new' '${pidFile}'\nwhile :; do echo '${line}'; sleep 0.1; done\n`, { mode: 0o755 });
+  const { child, port } = await startProgram(t, { SWITCHYARD_HOME: home, PATH: `${bin}:${process.env.PATH}` });
+  const post = postTo(port);
+  const project = await post('projects', { path: repo });
+  await post('tasks', { projectId: project.id, title: 'Talkative', prompt: 'x', model: 'm', check: '', budgetUsd: 1 });
+  const agent = await pidIn(t, pidFile);
+  let said = '';
+  child.stderr.on('data', (d: Buffer) => { said += d; });
+  const gone = new Promise((resolve) => child.once('exit', resolve));
+  // Nothing can be written any more, as on a full disk.
+  const db = new DatabaseSync(path.join(home, 'switchyard.sqlite'));
+  t.after(() => db.close());
+  db.exec("CREATE TRIGGER full_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+  assert.equal(await gone, 1);
+  assert.match(said, /disk is full[\s\S]*stopped its agents/);
+  for (const end = Date.now() + 20_000; ;) {
+    try { process.kill(agent, 0); } catch { break; }
+    assert.ok(Date.now() < end, 'it is still running');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 });
 
 test('a check that outlived a crash is stopped at the next start', { timeout: 120_000 }, async (t) => {
