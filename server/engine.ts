@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { CHECK_LIMIT, canBoard, canDo, canSetCheck, conflictNote, isActive, isConflicted, trainOrder, FORCE, MERGE_STOPPED, ON_TRAIN, type Action, type AgentKind, type CheckResult, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
+import { CHECK_LIMIT, FIX_CHECK, FIX_LIMIT, canBoard, canDo, canSetCheck, conflictNote, isActive, isConflicted, trainOrder, FORCE, MERGE_STOPPED, ON_TRAIN, type Action, type AgentKind, type CheckResult, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
 import type { Agent, AgentOutcome } from './agents/agent.ts';
 import { GitError, Repo, type Worktree } from './git.ts';
 import { lendPackages, lentPackages, takeBackPackages } from './packages.ts';
@@ -31,6 +31,10 @@ export function checkMinutes(value: string | undefined): number {
 function failing({ check, checkResult: result }: Task, where: CheckResult['where']): string {
   if (result?.ok !== false || result.where !== where) return '';
   return `The check${check ? ` \`${check}\`` : ''} ${where === 'branch' ? 'fails on your work as it is now' : 'failed once your change was combined with that work'}. Its output ended:\n${result.output.slice(-3000)}`;
+}
+
+function assertFixRounds(rounds: number): void {
+  if (!Number.isInteger(rounds) || rounds < 0 || rounds > FIX_LIMIT) throw new UserError(`A failed check can go back to the agent from 0 to ${FIX_LIMIT} times`);
 }
 const MARKER = /^(<{7}|>{7}) /m;
 
@@ -207,11 +211,13 @@ export class Engine {
     if (title.length > 120) throw new UserError('A title can be at most 120 characters');
     // Claude Code is given the limit in whole cents, so anything smaller would reach it as $0.00.
     if (!(input.budgetUsd >= 0.01 && input.budgetUsd <= 100)) throw new UserError('The spending limit must be between $0.01 and $100');
+    const { fixRounds = 0 } = input;
+    assertFixRounds(fixRounds);
     const id = randomUUID();
     const task: Task = {
       id, projectId: input.projectId, title, prompt: input.prompt.trim(), agent: input.agent, model: input.model, check: input.check.trim(), budgetUsd: input.budgetUsd,
       status: 'queued', note: '', branch: `switchyard/${slug(title)}-${id.slice(0, 6)}`, worktree: path.join(this.#dataDir, 'worktrees', id), head: '', mergeCommit: '',
-      sessionId: randomUUID(), followUp: '', resolving: [], pid: null, runs: 0, costUsd: 0, checkResult: null, stats: null, createdAt: Date.now(), startedAt: null, finishedAt: null,
+      sessionId: randomUUID(), followUp: '', fixRounds, resolving: [], pid: null, runs: 0, costUsd: 0, checkResult: null, stats: null, createdAt: Date.now(), startedAt: null, finishedAt: null,
     };
     this.#store.addTask(task);
     this.pump();
@@ -239,10 +245,21 @@ export class Engine {
     const check = command.trim();
     if (check === task.check) return;
     this.#store.log({ taskId: id, kind: 'system', text: check ? `The check is now ${check}` : 'The check was taken away' });
-    if (task.status !== 'review') return void this.#store.update(id, { check });
+    // A round that waits would have the agent fix what the old command complained about.
+    const fresh: Partial<Task> = { check, fixesMade: 0, ...(task.sentBack ? { followUp: '', sentBack: false, checkResult: null } : {}) };
+    if (task.status !== 'review') return void this.#store.update(id, fresh);
     // What the old command found says nothing about the new one.
-    this.#store.update(id, { check, checkResult: null, note: isConflicted(task) ? task.note : '', ...(check ? { status: 'queued', recheck: true } : {}) });
+    this.#store.update(id, { ...fresh, checkResult: null, note: isConflicted(task) ? task.note : '', ...(check ? { status: 'queued', recheck: true } : {}) });
     this.pump();
+  }
+
+  /** How many times in a row a failed check goes back to the agent by itself. A round that has begun is finished. */
+  setFixRounds(id: string, rounds: number): void {
+    const task = this.#store.task(id);
+    if (!task) throw new UserError('Unknown task');
+    if (task.status === 'merged' || task.status === 'discarded') throw new UserError(`This task is ${task.status}, so nothing goes back to its agent any more`);
+    assertFixRounds(rounds);
+    this.#store.update(id, { fixRounds: rounds });
   }
 
   /** Start queued tasks, oldest first, while there is room. Safe to call at any time. */
@@ -282,6 +299,7 @@ export class Engine {
       if (isActive(store.task(id)!.status)) store.update(id, { status: 'interrupted', pid: null, note: 'Switchyard was closed. Continue to pick up where it stopped.' });
       return true;
     };
+    const before = task.head;
     try {
       const { project, repo } = await this.#open(task);
       const tree = await this.#copyOf(task, project, repo);
@@ -290,14 +308,14 @@ export class Engine {
       if (stopped()) return;
 
       // Stopped or closed during the check, with the agent's work already committed: paying for another run would change nothing.
-      const finished = recheck || task.head !== '' && !task.followUp && task.resolving.length === 0 && task.check !== '' && (task.stats?.files ?? 0) > 0 && await tree.isCleanAt(task.head);
+      const finished = recheck || task.head !== '' && !task.followUp && task.resolving.length === 0 && (task.stats?.files ?? 0) > 0 && await tree.isCleanAt(task.head);
       if (finished) {
-        store.log({ taskId: id, kind: 'system', text: recheck ? 'Running the check again on the same work' : 'The work was already finished, so only the check is run again' });
+        store.log({ taskId: id, kind: 'system', text: recheck ? 'Running the check again on the same work' : `The work was already finished${task.check ? ', so only the check is run again' : ''}` });
       } else {
         const resume = task.runs > 0;
         // An agent that never got going, because it was not installed or not signed in, has yet to hear what the task is.
         const prompt = resume ? task.followUp || 'You were interrupted. Check the current state of the files, then finish the task.' : [task.prompt, task.followUp].filter(Boolean).join('\n\n');
-        if (resume) store.log({ taskId: id, kind: 'you', text: prompt });
+        if (resume) store.log({ taskId: id, kind: task.sentBack ? 'system' : 'you', text: prompt });
         else task = store.update(id, { sessionId: randomUUID() }); // an earlier start may have used up the old one
         // A run counts once the agent has said or done something: only then is there a conversation to resume.
         const count = (): void => { if (store.task(id)!.runs === task.runs) store.update(id, { runs: task.runs + 1 }); };
@@ -332,20 +350,33 @@ export class Engine {
           store.update(id, { status: 'failed', head, stats, note: 'The agent finished without changing any files', finishedAt: Date.now() });
           return;
         }
-        task = store.update(id, { head, stats, followUp: '', resolving: [] });
+        task = store.update(id, { head, stats, followUp: '', sentBack: false, resolving: [] });
       }
+      let gaveUp = '';
       if (task.check) {
         store.update(id, { status: 'checking' });
         // Whatever the check wrote, such as a report or an updated snapshot, is not the agent's work and must not end up in its next commit.
         const result = await this.#check(task.check, task.worktree, project, signal, id).finally(() => tree.restore(task.head));
         if (stopped()) return;
         store.log({ taskId: id, kind: 'system', text: result.ok ? 'The check passed' : 'The check failed' });
-        store.update(id, { checkResult: { ...result, where: 'branch' } });
+        task = store.update(id, { checkResult: { ...result, where: 'branch' } });
+        const { fixRounds = 0, fixesMade = 0 } = task;
+        if (!result.ok && fixRounds > 0) {
+          if (fixesMade >= fixRounds) gaveUp = `The check still fails after ${fixesMade} automatic ${fixesMade === 1 ? 'round' : 'rounds'}, so it is back with you.`;
+          // Asking for the same thing once more would only cost money.
+          else if (!finished && task.head === before) gaveUp = 'The check fails and the agent changed nothing this time, so it was not sent back again.';
+          else {
+            store.log({ taskId: id, kind: 'system', text: `Sent back to the agent automatically, round ${fixesMade + 1} of ${fixRounds}` });
+            // It waits in the queue like any other, so a restart or a stop finds it in a state they already know.
+            store.update(id, { status: 'queued', followUp: `${FIX_CHECK}\n\n${failing(task, 'branch')}`, sentBack: true, fixesMade: fixesMade + 1 });
+            return;
+          }
+        }
       }
       // The branch may have moved on while the agent worked.
       const conflicts = await this.#withBranch(repo, project, task.head).catch(() => []);
       if (stopped()) return;
-      store.update(id, { status: 'review', note: conflicts.length > 0 ? conflictNote(project.target, conflicts) : '', finishedAt: Date.now() });
+      store.update(id, { status: 'review', note: conflicts.length > 0 ? conflictNote(project.target, conflicts) : gaveUp, finishedAt: Date.now() });
     } catch (error) {
       if (stopped()) return;
       store.update(id, { status: 'failed', pid: null, note: error instanceof Error ? error.message : String(error), finishedAt: Date.now() });
@@ -392,11 +423,14 @@ export class Engine {
       case 'retry':
         this.#store.update(id, { status: 'queued', note: '' });
         return this.pump();
-      case 'revise':
+      case 'revise': {
         if (!message.trim()) throw new UserError('Say what should change');
+        const earlier = task.status === 'review' ? '' : task.followUp;
+        const broken = failing(task, 'branch');
         // What an agent was to be told when it was stopped may never have reached it, and a conflict it was asked to resolve is still there.
-        this.#store.update(id, { status: 'queued', note: '', recheck: false, approved: undefined, followUp: [task.status === 'review' ? '' : task.followUp, message.trim(), failing(task, 'branch')].filter(Boolean).join('\n\n') });
+        this.#store.update(id, { status: 'queued', note: '', recheck: false, approved: undefined, sentBack: false, fixesMade: 0, followUp: [earlier, message.trim(), earlier.includes(broken) ? '' : broken].filter(Boolean).join('\n\n') });
         return this.pump();
+      }
       case 'recheck':
         // For a check that failed for no fault of the change: a test that sometimes fails, or a tool that was missing.
         if (!task.check) throw new UserError('This task has no check to run');
@@ -424,7 +458,7 @@ export class Engine {
     const files = await tree.startMerge(await repo.resolve(`refs/heads/${project.target}`));
     const broken = failing(task, 'merged');
     this.#store.update(task.id, {
-      status: 'queued', note: '', approved: undefined, resolving: files,
+      status: 'queued', note: '', approved: undefined, sentBack: false, fixesMade: 0, resolving: files,
       followUp: files.length > 0
         ? `Other work was merged into ${project.target} and it conflicts with yours. These files now contain conflict markers: ${files.join(', ')}. Combine both sides so that both changes keep working, and remove every marker.`
         : `Other work was merged into ${project.target} and has been added to your copy without conflicts. Check that your change still fits, and fix it if it does not.${broken && `\n\n${broken}`}`,

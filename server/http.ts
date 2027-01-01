@@ -67,6 +67,7 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
       case 'GET projects/:id/clashes': return await engine.clashes(id!);
       case 'POST projects': { const b = await readJson(req); return await engine.addProject(text(b.path), text(b.target)); }
       case 'POST tasks/:id/check': { engine.setCheck(id!, text((await readJson(req)).check)); return {}; }
+      case 'POST tasks/:id/fixes': { engine.setFixRounds(id!, Number((await readJson(req)).rounds ?? NaN)); return {}; }
       case 'POST projects/:id/remove': { await engine.removeProject(id!); return {}; }
       case 'POST projects/:id/settings': { const { checkMinutes } = await readJson(req); engine.setCheckMinutes(id!, checkMinutes === null ? null : Number(checkMinutes)); return {}; }
       case 'POST sample': return await engine.addSample();
@@ -87,7 +88,7 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
         const agent = b.agent === 'demo' ? 'demo' : 'claude';
         const model = text(b.model);
         if (!/^[\w.-]{1,80}$/.test(model) || model.startsWith('-')) throw new UserError('Choose a model');
-        return engine.addTask({ projectId: text(b.projectId), title: text(b.title), prompt: text(b.prompt), agent, model, check: text(b.check), budgetUsd: Number(b.budgetUsd) } satisfies NewTask);
+        return engine.addTask({ projectId: text(b.projectId), title: text(b.title), prompt: text(b.prompt), agent, model, check: text(b.check), budgetUsd: Number(b.budgetUsd), fixRounds: Number(b.fixRounds ?? 0) } satisfies NewTask);
       }
     }
     if (req.method === 'POST' && kind === 'tasks' && id && verb && ACTIONS.includes(verb)) {

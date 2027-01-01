@@ -251,6 +251,19 @@ test('the spending limit must be at least one cent and at most $100', async (t) 
   assert.equal(add(hang, { budgetUsd: 100 }).budgetUsd, 100);
 });
 
+test('a failed check can go back by itself from 0 to 5 times', async (t) => {
+  const { store, engine, add } = await setup(t);
+  for (const bad of [-1, 6, 1.5, Number.NaN]) assert.throws(() => add(hang, { fixRounds: bad }), /from 0 to 5 times/, String(bad));
+  assert.equal(store.tasks().length, 0);
+  const { id } = add(hang);
+  assert.throws(() => engine.setFixRounds(id, 6), /from 0 to 5 times/);
+  engine.setFixRounds(id, 5);
+  assert.equal(store.task(id)!.fixRounds, 5);
+  await engine.act(id, 'cancel');
+  await engine.act(id, 'discard');
+  assert.throws(() => engine.setFixRounds(id, 1), /This task is discarded/);
+});
+
 test('a title pasted with line breaks is kept on one line', async (t) => {
   const { repo, engine, add, until } = await setup(t);
   const task = add(write('a.txt', 'x\n'), { title: ' Fix the\n\tlogin   redirect\r\n' });

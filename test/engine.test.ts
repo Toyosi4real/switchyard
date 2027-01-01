@@ -7,7 +7,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Engine, checkMinutes } from '../server/engine.ts';
 import { Repo, unopened } from '../server/git.ts';
 import { lendPackages, takeBackPackages } from '../server/packages.ts';
-import { FORCE } from '../shared/types.ts';
+import { FIX_CHECK, FORCE } from '../shared/types.ts';
+import type { AgentContext } from '../server/agents/agent.ts';
 import { canSandbox } from '../server/process.ts';
 import { git, hang, setup, write } from './helpers.ts';
 
@@ -602,6 +603,109 @@ test('a failed check can be run again without starting the agent', async (t) => 
   await until(plain.id, 'review');
   await assert.rejects(engine.act(plain.id, 'recheck'), /no check to run/);
   assert.equal(store.task(plain.id)!.status, 'review');
+});
+
+/** Writes the next of these each time it is asked, and the last one from then on. */
+const inTurn = (...texts: string[]) => { let n = 0; return async (c: AgentContext): Promise<void> => { await write('a.txt', texts[Math.min(n++, texts.length - 1)]!)(c); }; };
+const RIGHT = 'echo "a.txt is $(cat a.txt)"; grep -q right a.txt';
+
+test('a failing check goes back to the agent by itself until it passes', async (t) => {
+  const { store, agent, add, until } = await setup(t);
+  const task = add(inTurn('wrong\n', 'worse\n', 'right\n'), { check: RIGHT, fixRounds: 3 });
+  const done = await until(task.id, 'review', 'failed');
+  assert.equal(done.checkResult!.ok, true);
+  assert.equal(done.note, '');
+  assert.equal(done.fixesMade, 2, 'the third round was not needed');
+  const ask = (found: string): string => `${FIX_CHECK}\n\nThe check \`${RIGHT}\` fails on your work as it is now. Its output ended:\na.txt is ${found}`;
+  assert.deepEqual(agent.prompts, [{ prompt: 'do it', resume: false }, { prompt: ask('wrong'), resume: true }, { prompt: ask('worse'), resume: true }]);
+  assert.ok(Math.abs(done.costUsd - 0.03) < 1e-9, 'every round is paid for and counted');
+  const steps = store.activity(task.id);
+  assert.deepEqual(steps.filter((a) => a.text.startsWith('Sent back')).map((a) => a.text), ['Sent back to the agent automatically, round 1 of 3', 'Sent back to the agent automatically, round 2 of 3']);
+  assert.equal(steps.some((a) => a.kind === 'you'), false, 'nothing is put in the mouth of the person');
+});
+
+test('a check that keeps failing comes back to the person at the limit, who then starts the count again', async (t) => {
+  const { engine, agent, add, until } = await setup(t);
+  const task = add(inTurn('1\n', '2\n', '3\n', '4\n', '5\n', '6\n', '7\n'), { check: RIGHT, fixRounds: 2 });
+  const back = await until(task.id, 'review', 'failed');
+  assert.equal(agent.prompts.length, 3, 'the first run and two rounds');
+  assert.equal(back.checkResult!.ok, false);
+  assert.equal(back.note, 'The check still fails after 2 automatic rounds, so it is back with you.');
+  await engine.act(task.id, 'recheck');
+  await until(task.id, 'review');
+  assert.equal(agent.prompts.length, 3, 'running the check again is not a reason for more rounds');
+  await engine.act(task.id, 'revise', 'Try a word');
+  assert.match((await until(task.id, 'review')).note, /after 2 automatic rounds/);
+  assert.equal(agent.prompts.length, 6);
+  engine.setFixRounds(task.id, 0);
+  await engine.act(task.id, 'revise', 'Once more');
+  assert.equal((await until(task.id, 'review')).note, '');
+  assert.equal(agent.prompts.length, 7, 'turned off, it waits for the person again');
+});
+
+test('an agent that changes nothing is not asked the same thing again', async (t) => {
+  const { agent, add, until } = await setup(t);
+  const task = add(write('a.txt', 'wrong\n'), { check: RIGHT, fixRounds: 5 });
+  assert.match((await until(task.id, 'review')).note, /changed nothing this time/);
+  assert.equal(agent.prompts.length, 2);
+});
+
+test('a round can be stopped and continued, survives a restart, and is dropped with the check it was for', async (t) => {
+  const { store, dataDir, engine, agent, add, until, started, first } = await setup(t);
+  engine.setParallel(1);
+  let n = 0;
+  const task = add(async (c) => { if (n++ === 1) await hang(c); else await write('a.txt', n > 2 ? 'right\n' : 'wrong\n')(c); }, { check: RIGHT, fixRounds: 1 });
+  await started(task.id, 2);
+  await engine.shutdown();
+  assert.equal(store.task(task.id)!.status, 'interrupted');
+  const next = new Engine({ store, dataDir, agents: { claude: agent, demo: agent } });
+  first(() => next.shutdown());
+  await next.act(task.id, 'retry');
+  const done = await until(task.id, 'review');
+  assert.equal(done.checkResult!.ok, true);
+  assert.equal(done.fixesMade, 1, 'continuing is still the same round');
+  assert.equal(agent.prompts[2]!.prompt, agent.prompts[1]!.prompt);
+
+  const other = add(async (c) => { if (c.resume) await hang(c); else await write('b.txt', 'x\n')(c); }, { check: 'false', fixRounds: 1 });
+  // The engine that made it is closed, so it is started by the other.
+  next.pump();
+  await started(other.id, 2);
+  await next.act(other.id, 'cancel');
+  await next.act(other.id, 'revise', 'Use a map');
+  const { followUp } = store.task(other.id)!;
+  assert.equal(followUp.split('Its output ended').length, 2, 'the output is not sent twice');
+  assert.match(followUp, /^Make the check pass[^]*Use a map$/);
+  await started(other.id, 3);
+  await next.act(other.id, 'cancel');
+
+  const third = add(async (c) => { if (c.resume) await hang(c); else await write('c.txt', 'x\n')(c); }, { check: 'false', fixRounds: 1 });
+  next.pump();
+  await started(third.id, 2);
+  await next.act(third.id, 'cancel');
+  next.setCheck(third.id, 'test -f c.txt');
+  const before = agent.prompts.length;
+  await next.act(third.id, 'retry');
+  assert.equal((await until(third.id, 'review')).checkResult!.ok, true);
+  assert.equal(agent.prompts.length, before, 'only the corrected check was run');
+});
+
+test('the demo agent repairs a failing check by itself', async (t) => {
+  const { DemoAgent } = await import('../server/agents/demo.ts');
+  const { store, dataDir, until } = await setup(t);
+  const demo = new DemoAgent(0);
+  const engine = new Engine({ store, dataDir, agents: { claude: demo, demo } });
+  t.after(() => engine.shutdown());
+  const project = await engine.addSample();
+  const formatting = store.tasks().find((x) => x.model === 'formatting')!;
+  await until(formatting.id, 'review');
+  await engine.act(formatting.id, 'approve');
+  // The receipt expects prices as they were printed before that change.
+  const receipt = { projectId: project.id, title: 'Print receipts', prompt: 'Print receipts', agent: 'demo' as const, model: 'receipt', check: 'node --test', budgetUsd: 1 };
+  const [alone, helped] = [engine.addTask(receipt), engine.addTask({ ...receipt, fixRounds: 2 })];
+  assert.equal((await until(alone.id, 'review')).checkResult!.ok, false, 'off unless asked for');
+  const done = await until(helped.id, 'review');
+  assert.equal(done.checkResult!.ok, true);
+  assert.equal(done.fixesMade, 1);
 });
 
 test('the check of a task can be changed, but not while it is needed', async (t) => {

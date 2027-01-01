@@ -42,6 +42,12 @@ export interface Task {
   recheck?: boolean;
   /** The version, by its `head`, that the person approved for the next merge train. Dropped as soon as the work changes. */
   approved?: string;
+  /** How many times in a row a failed check goes back to the agent by itself. Left out or 0, it waits for the person. */
+  fixRounds?: number;
+  /** How many of those rounds were used since the person last had a say. */
+  fixesMade?: number;
+  /** What the agent is told next comes from a failed check, and not from the person. */
+  sentBack?: boolean;
   /** Files that held conflict markers when the agent was asked to resolve them. */
   resolving: string[];
   pid: number | null;
@@ -80,6 +86,12 @@ export type AppEvent = { seq: number } & (
 );
 
 export const CHECK_LIMIT = { min: 1, max: 240 } as const;
+
+/** The most rounds a failed check can be given. Every one is a paid run. */
+export const FIX_LIMIT = 5;
+
+/** Sent together with the output of the check, which the server adds to whatever is asked of an agent whose check failed. */
+export const FIX_CHECK = 'Make the check pass. Change a test only if the test itself is wrong.';
 
 export interface Settings { maxParallel: number }
 
@@ -161,7 +173,7 @@ export const canBoard = (task: Pick<Task, 'status' | 'checkResult' | 'head' | 'n
 /** Approved for the next train, and still able to join it exactly as it was approved. */
 export const isApproved = (task: Pick<Task, 'status' | 'checkResult' | 'head' | 'note' | 'approved'>): boolean => canBoard(task) && task.approved === task.head;
 
-export interface NewTask { projectId: string; title: string; prompt: string; agent: AgentKind; model: string; check: string; budgetUsd: number }
+export interface NewTask { projectId: string; title: string; prompt: string; agent: AgentKind; model: string; check: string; budgetUsd: number; fixRounds?: number }
 
 export type Action = 'cancel' | 'retry' | 'revise' | 'recheck' | 'approve' | 'resolve' | 'discard';
 
@@ -186,7 +198,7 @@ export const canSetCheck = (status: Status): boolean => canDo('retry', status) |
 const NEXT: Record<Status, readonly Status[]> = {
   queued: ['running', 'cancelled'],
   running: ['checking', 'review', 'failed', 'cancelled', 'interrupted'],
-  checking: ['review', 'cancelled', 'interrupted', 'failed'],
+  checking: ['review', 'queued', 'cancelled', 'interrupted', 'failed'],
   review: ['queued', 'merging', 'discarded'],
   merging: ['merged', 'review'],
   failed: ['queued', 'discarded'],
