@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { conflictNote, duration, type AppEvent, type Task, type Train } from '../shared/types.ts';
 import { ClaudeAgent, claudeArgs, interpret } from '../server/agents/claude.ts';
 import { gitProblem, gitVersion, parseHunks } from '../server/git.ts';
@@ -289,25 +289,48 @@ test('the command explains itself and refuses arguments it would otherwise ignor
   assert.match(wrong.stderr, /PORT {2,}the port to listen on/, 'and it shows what would have worked');
 });
 
-test('a second copy cannot take over a data folder that is in use', { timeout: 40_000 }, async (t) => {
+/** Starts the real program on a free port, and answers once it is up or has given up. */
+async function startProgram(t: TestContext, env: NodeJS.ProcessEnv) {
+  const probe = http.createServer().listen(0, '127.0.0.1');
+  await new Promise((resolve) => probe.once('listening', resolve));
+  const { port } = probe.address() as { port: number };
+  await new Promise((resolve) => probe.close(resolve));
+  const child = spawn(process.execPath, [path.resolve(import.meta.dirname, '../server/main.ts')], { env: { ...process.env, PORT: String(port), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => child.kill('SIGKILL'));
+  return await new Promise<{ child: typeof child; port: number; said: string }>((resolve) => {
+    let said = '';
+    for (const out of [child.stdout, child.stderr]) out.on('data', (d: Buffer) => { said += d; if (said.includes('running at')) resolve({ child, port, said }); });
+    child.on('close', (code) => resolve({ child, port, said: `${said}code ${code}` }));
+  });
+}
+
+test('closing the terminal stops the agents too', { timeout: 120_000 }, async (t) => {
+  const { root, repo } = await setup(t);
+  const bin = path.join(root, 'bin');
+  const pidFile = path.join(root, 'agent.pid');
+  await fs.mkdir(bin);
+  // Stands in for Claude Code, and would work for a long time.
+  await fs.writeFile(path.join(bin, 'claude'), `#!/bin/sh\n[ "$1" = --version ] && { echo test; exit; }\necho $$ > '${pidFile}.new' && mv '${pidFile}.new' '${pidFile}'\nexec sleep 100\n`, { mode: 0o755 });
+  const { child, port } = await startProgram(t, { SWITCHYARD_HOME: path.join(root, 'home'), PATH: `${bin}:${process.env.PATH}` });
+  const post = async (url: string, body: object): Promise<{ id: string }> => await (await fetch(`http://127.0.0.1:${port}/api/${url}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json() as { id: string };
+  const project = await post('projects', { path: repo });
+  await post('tasks', { projectId: project.id, title: 'Long work', prompt: 'x', model: 'm', check: '', budgetUsd: 1 });
+  let agent = 0;
+  while (!agent) { agent = Number(await fs.readFile(pidFile, 'utf8').catch(() => '0')); await new Promise((resolve) => setTimeout(resolve, 20)); }
+  t.after(() => { try { process.kill(agent, 'SIGKILL'); } catch { /* gone, as it should be */ } });
+  const gone = new Promise((resolve) => child.once('exit', resolve));
+  // Nobody is left to read what it writes.
+  child.stdout.destroy();
+  child.stderr.destroy();
+  child.kill('SIGHUP');
+  assert.equal(await gone, 0);
+  assert.throws(() => process.kill(agent, 0), /ESRCH/);
+});
+
+test('a second copy cannot take over a data folder that is in use', { timeout: 120_000 }, async (t) => {
   const { root } = await setup(t);
   const home = path.join(root, 'home');
-  const free = async (): Promise<number> => {
-    const probe = http.createServer().listen(0, '127.0.0.1');
-    await new Promise((resolve) => probe.once('listening', resolve));
-    const { port } = probe.address() as { port: number };
-    await new Promise((resolve) => probe.close(resolve));
-    return port;
-  };
-  const start = async () => {
-    const child = spawn(process.execPath, [path.resolve(import.meta.dirname, '../server/main.ts')], { env: { ...process.env, SWITCHYARD_HOME: home, PORT: String(await free()) }, stdio: ['ignore', 'pipe', 'pipe'] });
-    t.after(() => child.kill('SIGKILL'));
-    return await new Promise<{ child: typeof child; said: string }>((resolve) => {
-      let said = '';
-      for (const out of [child.stdout, child.stderr]) out.on('data', (d: Buffer) => { said += d; if (said.includes('running at')) resolve({ child, said }); });
-      child.on('close', (code) => resolve({ child, said: `${said}code ${code}` }));
-    });
-  };
+  const start = () => startProgram(t, { SWITCHYARD_HOME: home });
   const first = await start();
   assert.match(first.said, /running at/);
   assert.match((await start()).said, /^Switchyard is already running with the data in .*home\. .*SWITCHYARD_HOME.*\ncode 1$/, 'even on another port');

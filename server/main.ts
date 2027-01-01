@@ -77,7 +77,10 @@ server.listen(port, '127.0.0.1', () => {
 });
 
 let closing = false;
-for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+// Closing the terminal window sends a hangup, and by then there is nothing left to write to. Agents run in groups
+// of their own, so without this they would carry on, unseen and at the person's expense.
+for (const out of [process.stdout, process.stderr]) out.on('error', () => { /* nobody is reading any more */ });
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
   process.on(signal, () => {
     if (closing) process.exit(1);
     closing = true;
