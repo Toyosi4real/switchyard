@@ -42,6 +42,18 @@ test('a diff shows what no line of it can: how a file ends, and that it became a
   assert.deepEqual([files['run.sh']!.change, files['run.sh']!.hunks, files.link!.change], ['modified', [], 'added']);
 });
 
+test('a diff is numbered correctly whatever the person has told Git about blank lines', async (t) => {
+  const { repo, engine, add, until } = await setup(t);
+  git(repo, 'config', 'diff.suppressBlankEmpty', 'true');
+  await fs.writeFile(path.join(repo, 'gaps.txt'), 'one\n\ntwo\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'gaps');
+  const task = add(write('gaps.txt', 'one\n\nTWO\n'));
+  await until(task.id, 'review');
+  const [file] = await engine.diff(task.id);
+  assert.deepEqual(file!.hunks[0]!.lines.map((l) => [l.kind, l.text, l.newLine ?? l.oldLine]), [['same', 'one', 1], ['same', '', 2], ['del', 'two', 3], ['add', 'TWO', 3]]);
+});
+
 test('says so at the start when Git is missing or too old to merge without touching files', async () => {
   assert.match(gitProblem(null)!, /Git was not found/);
   assert.match(gitProblem('git version 2.39.5 (Apple Git-154)')!, /needs Git 2\.40 or newer, and this computer has 2\.39\.5/);
