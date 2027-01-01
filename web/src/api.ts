@@ -19,7 +19,7 @@ export const api = {
   setParallel: (maxParallel: number) => request('/api/settings', { maxParallel }),
   act: (id: string, action: Action, message = '') => request(`/api/tasks/${id}/${action}`, { message }),
   setCheck: (id: string, check: string) => request(`/api/tasks/${id}/check`, { check }),
-  activity: (id: string) => request<LoggedActivity[]>(`/api/tasks/${id}/activity`),
+  activity: (id: string, last?: number) => request<LoggedActivity[]>(`/api/tasks/${id}/activity${last ? `?last=${last}` : ''}`),
   output: (id: string) => request<{ output: string | null }>(`/api/tasks/${id}/output`),
   diff: (id: string) => request<FileDiff[]>(`/api/tasks/${id}/diff`),
   startTrain: (projectId: string, taskIds: string[]) => request<Train>('/api/trains', { projectId, taskIds }),

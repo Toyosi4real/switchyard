@@ -250,6 +250,10 @@ test('serves the API and nothing outside its folder', async (t) => {
   assert.equal(long.status, 400);
   assert.match((await long.json() as { error: string }).error, /at most 120 characters/);
   assert.equal(store.tasks().length, 0);
+  for (const text of ['one', 'two', 'three']) store.log({ taskId: 't', kind: 'say', text });
+  const steps = async (query: string): Promise<string[]> => ((await (await fetch(`${base}/api/tasks/t/activity${query}`)).json()) as { text: string }[]).map((a) => a.text);
+  assert.deepEqual(await steps('?last=2'), ['two', 'three']);
+  assert.deepEqual(await steps(''), ['one', 'two', 'three']);
   assert.equal((await post('/api/projects', { path: '/' })).status, 400);
   const gone = await post('/api/projects/no-such-project/remove', {});
   assert.deepEqual([gone.status, await gone.json()], [400, { error: 'Unknown project' }]);

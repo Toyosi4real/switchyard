@@ -121,8 +121,9 @@ export class Store {
 
   log(activity: Omit<Activity, 'at'>): void { this.#append({ type: 'activity', activity: { ...activity, at: Date.now() } }); }
 
-  activity(taskId: string): LoggedActivity[] {
-    return this.#db.prepare("SELECT seq, body FROM events WHERE task_id = ? AND type = 'activity' ORDER BY seq").all(taskId)
+  /** What a task's agent did, oldest first: all of it, or only the last few steps. */
+  activity(taskId: string, last = -1): LoggedActivity[] {
+    return this.#db.prepare("SELECT seq, body FROM events WHERE task_id = ? AND type = 'activity' ORDER BY seq DESC LIMIT ?").all(taskId, last).reverse()
       .map((r) => ({ ...(JSON.parse(r.body as string) as { activity: Activity }).activity, seq: Number(r.seq) }));
   }
 

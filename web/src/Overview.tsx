@@ -8,6 +8,9 @@ export const TOOL_ICON: Record<string, IconName> = { Read: 'read', Edit: 'edit',
 export const VERB: Record<string, string> = { Read: 'Read', Edit: 'Edited', Write: 'Wrote', Glob: 'Looked for files', Grep: 'Searched for' };
 export const iconOf = (a: LoggedActivity): IconName => (a.kind === 'tool' ? TOOL_ICON[a.tool ?? ''] ?? 'system' : a.kind === 'result' ? 'done' : a.kind);
 
+/** How many of the latest steps there is room for. */
+const SHOWN = 9;
+
 interface Props { project: Project; tasks: Task[]; live: LoggedActivity[]; clashes: Clash[]; train: Train | null; boarded: string[]; onBoard(ids: string[]): void; onDismiss(): void; onSelect(id: string): void; onNew(): void }
 
 export function Overview({ project, tasks, live, clashes, train, boarded, onBoard, onDismiss, onSelect, onNew }: Props) {
@@ -19,9 +22,9 @@ export function Overview({ project, tasks, live, clashes, train, boarded, onBoar
   const sum = (read: (t: Task) => number): number => tasks.reduce((n, t) => n + read(t), 0);
 
   const recent = tasks.filter((t) => t.startedAt).sort((a, b) => b.startedAt! - a.startedAt!).slice(0, 5);
-  const { data } = useLoaded(recent.map((t) => t.id).join(), () => Promise.all(recent.map((t) => api.activity(t.id))).then((all) => all.flat()));
+  const { data } = useLoaded(recent.map((t) => t.id).join(), () => Promise.all(recent.map((t) => api.activity(t.id, SHOWN))).then((all) => all.flat()));
   const seen = new Map([...(data ?? []), ...live.filter((a) => tasks.some((t) => t.id === a.taskId))].map((a) => [a.seq, a]));
-  const feed = [...seen.values()].sort((a, b) => b.seq - a.seq).slice(0, 9);
+  const feed = [...seen.values()].sort((a, b) => b.seq - a.seq).slice(0, SHOWN);
 
   // A change that was held back needs a decision as much as a new one does, but it is not ready to merge.
   const mergeable = ready.filter(canBoard).length;

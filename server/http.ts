@@ -61,7 +61,7 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
     const route = `${req.method} ${kind}${id ? '/:id' : ''}${verb ? `/${verb}` : ''}`;
     switch (route) {
       case 'GET state': return { seq: store.lastSeq(), db: store.id, run, projects: store.projects(), tasks: store.tasks(), settings: store.settings(), trains: store.trains(), claudeVersion, sandboxed: canSandbox, checkMinutes: engine.checkMinutes } satisfies Snapshot;
-      case 'GET tasks/:id/activity': return store.activity(id!);
+      case 'GET tasks/:id/activity': { const last = Number(url.searchParams.get('last')); return store.activity(id!, Number.isInteger(last) && last > 0 ? last : undefined); }
       case 'GET tasks/:id/output': return { output: engine.output(id!) };
       case 'GET tasks/:id/diff': return await engine.diff(id!);
       case 'GET projects/:id/clashes': return await engine.clashes(id!);
