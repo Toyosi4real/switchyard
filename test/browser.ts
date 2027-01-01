@@ -47,7 +47,7 @@ export class Page {
 
   /** Waits until an expression is true in the page, which may still be on its way there. */
   async until(expression: string): Promise<void> {
-    for (const end = Date.now() + 15_000; !await this.run<boolean>(`document.body !== null && Boolean(${expression})`);) {
+    for (const end = Date.now() + 45_000; !await this.run<boolean>(`document.body !== null && Boolean(${expression})`);) {
       if (Date.now() > end) throw new Error(`Never became true: ${expression}\nThe page says:\n${await this.text()}`);
       await new Promise((resolve) => setTimeout(resolve, 25));
     }

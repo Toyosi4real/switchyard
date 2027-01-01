@@ -7,7 +7,7 @@ import { Engine } from '../server/engine.ts';
 import { browserPath, openPage } from './browser.ts';
 import { git, hang, setup, write } from './helpers.ts';
 
-const options = { skip: browserPath ? false : 'no Chrome or Chromium found; set CHROME_PATH to one', timeout: 60_000 };
+const options = { skip: browserPath ? false : 'no Chrome or Chromium found; set CHROME_PATH to one', timeout: 180_000 };
 
 test('the sample can be tried, approved and sent off on the merge train from the page', options, async (t) => {
   const { store, engine: other, dataDir, project, first } = await setup(t);

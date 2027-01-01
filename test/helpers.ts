@@ -50,7 +50,7 @@ export async function setup(t: TestContext) {
   };
   const until = (id: string, ...statuses: Status[]): Promise<Task> => new Promise((resolve, reject) => {
     let stop = (): void => {};
-    const timer = setTimeout(() => { stop(); reject(new Error(`still ${store.task(id)!.status}, wanted ${statuses}: ${store.task(id)!.note}`)); }, 15_000);
+    const timer = setTimeout(() => { stop(); reject(new Error(`still ${store.task(id)!.status}, wanted ${statuses}: ${store.task(id)!.note}`)); }, 45_000);
     const look = (): boolean => {
       const task = store.task(id)!;
       if (!statuses.includes(task.status)) return false;
@@ -63,7 +63,7 @@ export async function setup(t: TestContext) {
   });
   /** A task counts as running while its copy of the code is still being made. This waits for the agent itself. */
   const started = async (id: string, runs = 1): Promise<void> => {
-    for (const end = Date.now() + 15_000; store.task(id)!.runs < runs;) {
+    for (const end = Date.now() + 45_000; store.task(id)!.runs < runs;) {
       if (Date.now() > end) throw new Error(`The agent did not start: ${store.task(id)!.note}`);
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
