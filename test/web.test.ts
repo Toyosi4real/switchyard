@@ -551,5 +551,11 @@ test('the command to try a change is copied, and works in the folder of the pers
   git(s.repo, 'switch', '-q', '-');
   await page.click('Merge into main');
   await s.until(task.id, 'merged');
+  const merged = git(s.repo, 'rev-parse', 'HEAD');
+  await page.click('Copy the command to undo the merge');
+  await page.until(`copied.startsWith('git revert')`);
+  git(s.repo, ...(await page.run<string>('copied')).split(' ').slice(1), '--no-edit');
+  assert.equal(await fs.readFile(path.join(s.repo, 'a.txt'), 'utf8'), 'one\ntwo\nthree\n');
+  assert.equal(git(s.repo, 'rev-parse', 'HEAD^'), merged);
   assert.deepEqual(page.errors, []);
 });
