@@ -81,6 +81,7 @@ An agent's output is treated as untrusted.
 - A check is stopped after five minutes and counted as failed. Each project can have a limit of its own, under **Settings for this project** in the project menu, and `SWITCHYARD_CHECK_MINUTES` changes the usual one.
 - An agent is confined by Claude Code's own restricted mode, not by the sandbox used for checks.
 - The cost of a run you stop is not reported by Claude Code, so it is missing from the total until the task continues.
+- Keep at most five pages of it open in one browser. Each holds a connection for live updates, and browsers allow six to one address, so a sixth page would leave none to work with.
 - There is no sign-in. It is built for one person on one computer.
 
 ## Development
