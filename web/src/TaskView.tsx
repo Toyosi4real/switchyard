@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { FORCE, ON_TRAIN, canBoard, canDo, canSetCheck, duration, isActive, isConflicted, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
 import { api, useLoaded, useOutput } from './api.ts';
 import { Changes, type Comment } from './Changes.tsx';
+import { modelName } from './Dialogs.tsx';
 import { Kept } from './kept.ts';
 import { VERB, iconOf } from './Overview.tsx';
 import { Delta, Icon, SEND_KEYS, Signal, clock, lookOf, money, plural, sendWithEnter, stateOf, useNow } from './parts.tsx';
@@ -81,7 +82,7 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
         <Journey task={task} target={project.target} />
         <p className="facts">
           <span className="state"><Signal task={task} />{stateOf(task)}{took?.startsWith('for') && <span className="timer"> {took}</span>}</span>
-          <span>{task.agent === 'demo' ? 'Demo agent' : task.model}</span>
+          <span>{task.agent === 'demo' ? 'Demo agent' : modelName(task.model)}</span>
           {took?.startsWith('Took') && <span>{took}</span>}
           {task.costUsd > 0 && <span>{money(task.costUsd)} so far</span>}
           {task.stats && task.stats.files > 0 && <span>{plural(task.stats.files, 'file')}</span>}

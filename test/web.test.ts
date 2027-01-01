@@ -369,6 +369,20 @@ test('a task that went wrong is the start of a new one', options, async (t) => {
   assert.deepEqual(page.errors, []);
 });
 
+test('a model that is no longer offered does not stop the next task', options, async (t) => {
+  const s = await setup(t);
+  for (const model of ['claude-sonnet-5-6', 'claude-old-1']) s.agent.behaviour[model] = hang;
+  const add = (model: string) => s.engine.addTask({ projectId: s.project.id, title: model, prompt: 'x', agent: 'claude', model, check: '', budgetUsd: 1 });
+  const [known, old] = [add('claude-sonnet-5-6'), add('claude-old-1')];
+  const page = await openPage(t, s, `#/${s.project.id.slice(0, 8)}/${known.id.slice(0, 8)}`);
+  await page.see('Sonnet 5.6');
+  await page.run(`location.hash = '#/${s.project.id.slice(0, 8)}/${old.id.slice(0, 8)}'`);
+  await page.until(`document.querySelector('.facts').innerText.includes('claude-old-1')`);
+  await page.click('New task');
+  await page.until(`document.querySelector('dialog input[type=radio]:checked')`);
+  assert.deepEqual(page.errors, []);
+});
+
 test('coming back to the page after committing elsewhere shows what no longer fits', options, async (t) => {
   const s = await setup(t);
   const task = s.add(write('a.txt', 'theirs\n'));

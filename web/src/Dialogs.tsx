@@ -10,6 +10,9 @@ const MODELS = [
   ['claude-haiku-5-5', 'Haiku 5.5', 'Fast and cheap'],
 ] as const;
 
+/** What people call a model. One that is no longer offered keeps the name it was started with. */
+export const modelName = (id: string): string => MODELS.find(([known]) => known === id)?.[1] ?? id;
+
 function useSubmit(action: () => Promise<void>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -81,7 +84,9 @@ const unsent = new Kept<TaskForm>('switchyard.tasks');
 export function NewTaskDialog({ project, claude, previous, copy, onClose, onAdded }: { project: Project; claude: boolean; previous?: Task; /** Starts from what this task was given. Something else that is half written waits for next time. */ copy: Task | null; onClose(): void; onAdded(t: Task): void }) {
   const [form, setForm] = useState<TaskForm>(() => {
     const like = copy ?? previous;
-    const fresh = { title: copy?.title ?? '', prompt: copy?.prompt ?? '', model: like?.model ?? MODELS[0][0], check: like?.check ?? '', budget: String(like?.budgetUsd ?? 2) };
+    // An earlier task may have used a model that is no longer offered, and then none would be chosen here.
+    const model = MODELS.find(([id]) => id === like?.model)?.[0] ?? MODELS[0][0];
+    const fresh = { title: copy?.title ?? '', prompt: copy?.prompt ?? '', model, check: like?.check ?? '', budget: String(like?.budgetUsd ?? 2) };
     return copy ? fresh : unsent.get(project.id) ?? fresh;
   });
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => { const next = { ...form, [key]: e.target.value }; setForm(next); if (!copy) unsent.set(project.id, next); };
