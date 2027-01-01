@@ -378,6 +378,36 @@ test('a merge works even when a crash left an earlier trial copy behind', async 
   assert.equal(store.task(third.id)!.status, 'merged', store.task(third.id)!.note);
 });
 
+test('a merge can be stopped while its result is checked or while it waits for its turn', async (t) => {
+  const { repo, engine, store, project, add, until } = await setup(t);
+  // Ends at once in the copy of the task, and never in the merged result.
+  const check = 'test ! -f later.txt || sleep 100';
+  const [first, second] = [add(write('a.txt', 'first\n'), { check }), add(write('b.txt', 'second\n'), { check })];
+  await until(first.id, 'review');
+  await until(second.id, 'review');
+  await fs.writeFile(path.join(repo, 'later.txt'), '');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'later');
+  const before = git(repo, 'rev-parse', 'main');
+  const merges = [engine.act(first.id, 'approve'), engine.act(second.id, 'approve')];
+  const trial = path.join(path.dirname(first.worktree), `merge-${first.id}`);
+  while (!await fs.access(trial).then(() => true, () => false)) await sleep(10);
+  await engine.act(second.id, 'cancel');
+  await engine.act(first.id, 'cancel');
+  await Promise.all(merges);
+  for (const { id } of [first, second]) {
+    const task = store.task(id)!;
+    assert.equal(task.status, 'review');
+    assert.match(task.note, /You stopped the merge/);
+    assert.equal(task.checkResult!.ok, true, 'a check that was stopped has not failed');
+  }
+  assert.equal(git(repo, 'rev-parse', 'main'), before);
+  const { id } = await engine.startTrain(project.id, [first.id]);
+  await assert.rejects(engine.act(first.id, 'cancel'), /Stop the train instead/);
+  engine.stopTrain(id);
+  await engine.idle(project.id);
+});
+
 test('closing does not wait for a check on the merged result', async (t) => {
   const { repo, dataDir, engine, store, add, until } = await setup(t);
   const first = add(write('b.txt', 'changed\n'));

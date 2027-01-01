@@ -144,6 +144,9 @@ export const conflictNote = (target: string, files: readonly string[]): string =
 /** This task conflicts with the target branch, and its agent has not resolved that yet. */
 export const isConflicted = (task: Pick<Task, 'status' | 'note'>): boolean => task.status === 'review' && task.note.startsWith('This conflicts with');
 
+/** The note on a task while a train carries it. It is stopped with its train, not on its own. */
+export const ON_TRAIN = 'On the merge train';
+
 /** A task can join a train when it is waiting for review, its own check did not fail and it is not known to conflict. */
 export const canBoard = (task: Pick<Task, 'status' | 'checkResult' | 'head' | 'note'>): boolean =>
   task.status === 'review' && task.head !== '' && task.checkResult?.ok !== false && !isConflicted(task);
@@ -156,7 +159,7 @@ export type Action = 'cancel' | 'retry' | 'revise' | 'recheck' | 'approve' | 're
 export const FORCE = 'merge-anyway';
 
 const ALLOWED: Record<Action, readonly Status[]> = {
-  cancel: ['queued', 'running', 'checking'],
+  cancel: ['queued', 'running', 'checking', 'merging'],
   retry: ['failed', 'interrupted', 'cancelled'],
   revise: ['review', 'failed'],
   recheck: ['review'],

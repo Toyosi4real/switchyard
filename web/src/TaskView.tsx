@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { FORCE, canBoard, canDo, duration, isActive, isConflicted, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
+import { FORCE, ON_TRAIN, canBoard, canDo, duration, isActive, isConflicted, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
 import { api, useLoaded } from './api.ts';
 import { Changes, type Comment } from './Changes.tsx';
 import { VERB, iconOf } from './Overview.tsx';
@@ -95,7 +95,7 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
             : <button disabled={busy !== null} onClick={() => setConfirming('merge')}>Merge anyway...</button>)}
           {canDo('resolve', task.status) && conflicted && <button className="primary" disabled={busy !== null} onClick={() => act('resolve')}>Ask the agent to resolve it</button>}
           {canDo('retry', task.status) && <button className="primary" disabled={busy !== null} onClick={() => act('retry')}>{task.runs > 0 ? 'Continue' : 'Try again'}</button>}
-          {canDo('cancel', task.status) && <button disabled={busy !== null} onClick={() => act('cancel')}>Stop</button>}
+          {canDo('cancel', task.status) && task.note !== ON_TRAIN && <button disabled={busy !== null} onClick={() => act('cancel')}>{task.status === 'merging' ? 'Stop the merge' : 'Stop'}</button>}
           {canDo('discard', task.status) && confirming !== 'merge' && (confirming === 'discard'
             ? <span className="confirm">Delete this work for good? <button className="danger" onClick={() => act('discard')}>Discard</button><button onClick={() => setConfirming(null)}>Keep</button></span>
             : <button disabled={busy !== null} onClick={() => setConfirming('discard')}>Discard</button>)}

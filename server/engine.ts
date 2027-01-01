@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { CHECK_LIMIT, canBoard, canDo, conflictNote, isActive, isConflicted, trainOrder, FORCE, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
+import { CHECK_LIMIT, canBoard, canDo, conflictNote, isActive, isConflicted, trainOrder, FORCE, ON_TRAIN, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
 import type { Agent, AgentOutcome } from './agents/agent.ts';
 import { GitError, Repo, type Worktree } from './git.ts';
 import { isOurProcess, killGroup, runCheck } from './process.ts';
@@ -39,6 +39,8 @@ export class Engine {
   /** One merge at a time per project, so each is checked against the result of the last. */
   readonly #mergeQueues = new Map<string, Promise<unknown>>();
   readonly #clashCache = new Map<string, string[]>();
+  /** How the person stops each merge that is under way or waiting for its turn, by task. */
+  readonly #merges = new Map<string, AbortController>();
   /** How the person stops each train that is running. */
   readonly #trains = new Map<string, AbortController>();
   #stopping = false;
@@ -345,6 +347,12 @@ export class Engine {
     if (!canDo(action, task.status)) throw new UserError(`This task is ${task.status}, so that is no longer possible`);
     switch (action) {
       case 'cancel':
+        if (task.status === 'merging') {
+          const merge = this.#merges.get(id);
+          if (!merge) throw new UserError('This is on the merge train. Stop the train instead.');
+          // It goes back to review by itself, unless the branch has already moved.
+          return merge.abort();
+        }
         this.#store.update(id, { status: 'cancelled', pid: null, note: 'You stopped this task', finishedAt: Date.now() });
         this.#running.get(id)?.controller.abort();
         return;
@@ -394,7 +402,9 @@ export class Engine {
   async #approve(task: Task, force: boolean): Promise<void> {
     this.#store.update(task.id, { status: 'merging', note: '' });
     const previous = this.#mergeQueues.get(task.projectId) ?? Promise.resolve();
-    const merge = previous.catch(() => {}).then(() => this.#merge(task, force));
+    const stop = new AbortController();
+    this.#merges.set(task.id, stop);
+    const merge = previous.catch(() => {}).then(() => this.#merge(task, force, stop.signal)).finally(() => this.#merges.delete(task.id));
     this.#mergeQueues.set(task.projectId, merge);
     await merge;
   }
@@ -403,10 +413,12 @@ export class Engine {
    * Build the merged result first, check that, and only then move the branch. Two changes
    * that each pass alone can still break each other, and this is where that shows.
    */
-  async #merge(task: Task, force: boolean): Promise<void> {
+  async #merge(task: Task, force: boolean, stop: AbortSignal): Promise<void> {
     const store = this.#store;
     const back = (note: string, extra: Partial<Task> = {}): void => { store.update(task.id, { status: 'review', note, mergeCommit: '', ...extra }); };
     const trial = this.#trialOf(task);
+    const stopped = 'You stopped the merge. Nothing has reached the branch.';
+    if (stop.aborted) return back(stopped); // while it waited for its turn
     try {
       const { project, repo } = await this.#open(task);
       const tip = await repo.resolve(`refs/heads/${project.target}`);
@@ -416,10 +428,11 @@ export class Engine {
       if (task.check && !force && await repo.mergeBase(tip, task.head) !== tip) {
         await this.#clearTrial(task);
         await repo.addDetached(trial, commit);
-        const result = await this.#check(task.check, trial, project, this.#closing.signal);
+        const result = await this.#check(task.check, trial, project, AbortSignal.any([stop, this.#closing.signal]));
         if (this.#closing.signal.aborted) return back('Switchyard was closed during the merge. Approve again.');
-        if (!result.ok) return back(`This works alone, but the check fails once it is combined with ${project.target}.`, { checkResult: { ...result, where: 'merged' } });
+        if (!result.ok && !stop.aborted) return back(`This works alone, but the check fails once it is combined with ${project.target}.`, { checkResult: { ...result, where: 'merged' } });
       }
+      if (stop.aborted) return back(stopped);
       store.update(task.id, { mergeCommit: commit });
       await repo.advance(project.target, tip, commit);
       store.log({ taskId: task.id, kind: 'system', text: `Merged into ${project.target}${force ? ', although the check failed' : ''}` });
@@ -469,7 +482,7 @@ export class Engine {
     };
     this.#store.saveTrain(train);
     for (const task of tasks) {
-      this.#store.update(task.id, { status: 'merging', note: 'On the merge train' });
+      this.#store.update(task.id, { status: 'merging', note: ON_TRAIN });
       this.#store.log({ taskId: task.id, kind: 'system', text: `Joined a merge train of ${tasks.length}` });
     }
     const stop = new AbortController();
