@@ -279,6 +279,36 @@ test('while conflicts are being resolved, only the change itself is shown', asyn
   assert.deepEqual((await engine.diff(b.id)).map((f) => f.path), ['a.txt'], 'and not b.txt, which another task changed');
 });
 
+test('a resolution Git remembers from before does not get in the way of the agent', async (t) => {
+  const { repo, engine, store, agent, add, until } = await setup(t);
+  // The person has been through the very same conflict, and Git was told to remember and reuse the answer.
+  for (const [key, value] of [['rerere.enabled', 'true'], ['rerere.autoupdate', 'true']] as const) git(repo, 'config', key, value);
+  git(repo, 'checkout', '-qb', 'rehearsal');
+  await fs.writeFile(path.join(repo, 'a.txt'), 'agent\n');
+  git(repo, 'commit', '-qam', 'theirs');
+  git(repo, 'checkout', '-qb', 'other', 'main');
+  await fs.writeFile(path.join(repo, 'a.txt'), 'mine\n');
+  git(repo, 'commit', '-qam', 'mine');
+  const merge = (): void => { try { git(repo, 'merge', '-q', 'other'); } catch { /* it conflicts */ } };
+  git(repo, 'checkout', '-q', 'rehearsal');
+  merge();
+  await fs.writeFile(path.join(repo, 'a.txt'), 'old answer\n');
+  git(repo, 'commit', '-qam', 'resolved');
+  git(repo, 'checkout', '-q', 'main');
+
+  const task = add(async (c) => { await write('a.txt', c.resume ? 'both\n' : 'agent\n')(c); });
+  await until(task.id, 'review');
+  await fs.writeFile(path.join(repo, 'a.txt'), 'mine\n');
+  git(repo, 'commit', '-qam', 'mine');
+  await engine.clashes(task.projectId);
+  await engine.act(task.id, 'resolve');
+  await until(task.id, 'review');
+  assert.match(agent.prompts.at(-1)!.prompt, /conflict markers: a\.txt/);
+  await engine.act(task.id, 'approve');
+  assert.equal(store.task(task.id)!.status, 'merged');
+  assert.equal(await read(repo, 'a.txt'), 'both\n');
+});
+
 test('leftover conflict markers are caught', async (t) => {
   const { engine, add, until } = await setup(t);
   const a = add(write('a.txt', 'one\nA\nthree\n'));

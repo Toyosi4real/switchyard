@@ -12,7 +12,9 @@ interface Output { code: number; stdout: string; stderr: string }
 // behalf of an agent must never start them.
 const SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'commit.gpgSign=false', '-c', 'core.quotePath=false',
   // Some people have Git drop the space in front of an empty line of a diff, and the lines after it would then be numbered wrongly.
-  '-c', 'diff.suppressBlankEmpty=false'];
+  '-c', 'diff.suppressBlankEmpty=false',
+  // Git would otherwise replay how the person once resolved a similar conflict, leaving no markers for the agent that is about to be told of them.
+  '-c', 'rerere.enabled=false'];
 type Env = Record<string, string>;
 const IDENTITY: Env = { GIT_AUTHOR_NAME: 'Switchyard', GIT_AUTHOR_EMAIL: 'switchyard@localhost', GIT_COMMITTER_NAME: 'Switchyard', GIT_COMMITTER_EMAIL: 'switchyard@localhost' };
 
