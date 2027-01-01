@@ -67,7 +67,7 @@ function File({ id, file, comments, onComments }: { id: string; file: FileDiff; 
                 <div key={key}>
                   <div className={`line ${l.kind}`}>
                     {onComments
-                      ? <button className="num" data-line={key} aria-label={`Comment on ${l.newLine === null ? 'removed ' : ''}line ${l.newLine ?? l.oldLine}`} onClick={(e) => { opener.current = e.currentTarget; setWriting(key); setEditing(null); setText(''); }}>{l.newLine ?? l.oldLine}</button>
+                      ? <button className="num" data-line={key} aria-label={`Comment on ${l.newLine === null ? 'removed ' : ''}line ${l.newLine ?? l.oldLine}`} onClick={(e) => { opener.current = e.currentTarget; setWriting(key); /* What was begun on another line moves here. */ if (editing) { setEditing(null); setText(''); } }}>{l.newLine ?? l.oldLine}</button>
                       : <span className="num">{l.newLine ?? l.oldLine}</span>}
                     <span className="sign" aria-hidden="true">{{ add: '+', del: '−', same: ' ' }[l.kind]}</span>
                     <Code text={l.text} path={file.path} />{l.unended && file.mode !== 'symbolic link' && <span className="unended">No line break at the end</span>}

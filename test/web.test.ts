@@ -35,6 +35,10 @@ test('a change is reviewed with a comment on a line, sent back and then merged',
   await page.click('Comment on line 2');
   await page.until(`document.activeElement.ariaLabel === 'Comment'`);
   await page.type('Use a digit');
+  await page.click('Comment on line 3');
+  await page.until(`document.activeElement.value === 'Use a digit'`);
+  await page.click('Comment on line 2');
+  await page.until(`document.activeElement.value === 'Use a digit'`);
   await page.press('Enter', 'Meta');
   await page.click('Edit');
   await page.until(`document.activeElement.value === 'Use a digit'`);
