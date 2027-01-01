@@ -23,7 +23,7 @@ npm install
 npm start
 ```
 
-Open <http://localhost:4317> and choose **Try the sample project**. It uses a scripted demo agent, so it costs nothing and needs no account. Two of its five tasks clash on purpose, and a third passes its own check but fails once another task is merged. Approve all five and start the merge train to see both caught.
+Open <http://localhost:4317> and choose **Try the sample project**. It uses a scripted demo agent, so it costs nothing and needs no account. Two of its five tasks clash on purpose, and a third passes its own check but fails once another task is merged. Approve all five and start the merge train to see both caught. Once you have projects of your own, the sample is in the project menu.
 
 For your own code, choose **Open a project** and enter the folder of a Git repository. Approved work is merged into the branch checked out there, unless you name another. The same folder can be opened once per branch. **Remove this project**, in the same menu, takes one off the list again: your folder and everything merged into it stay as they are, and work that was never merged is deleted.
 

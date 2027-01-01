@@ -117,6 +117,7 @@ function Workspace({ state }: { state: AppState }) {
   useEffect(() => { document.title = waiting ? `(${waiting}) Switchyard` : 'Switchyard'; }, [waiting]);
 
   const choose = (p: Project) => { route.go(p.id, null); setDialog(null); };
+  const addSample = () => { setDialog(null); api.addSample().then((p) => { choose(p); setError(''); }, (e: Error) => setError(e.message)); };
   const parallel = (n: number) => api.setParallel(n).then(() => setError(''), (e: Error) => setError(e.message));
   const active = state.tasks.filter((t) => t.status === 'running' || t.status === 'checking').length;
 
@@ -133,9 +134,10 @@ function Workspace({ state }: { state: AppState }) {
       <aside>
         <div className="brand"><Mark /><strong>Switchyard</strong><button className="icon-button" aria-label="Notify me when work needs me" title={notices ? 'You are told when work needs you while you are in another window' : 'Get a notification when work needs you while you are in another window'} aria-pressed={notices} onClick={toggleNotices}><Icon name={notices ? 'bell' : 'silent'} /></button><button className="icon-button" aria-label="New task" onClick={() => setDialog('task')}><Icon name="plus" /></button></div>
         <label className="project"><span className="sr">Project</span>
-          <select value={project.id} onChange={(e) => (e.target.value === '+' ? setDialog('project') : e.target.value === '=' ? setDialog('settings') : e.target.value === '-' ? setDialog('remove') : choose(state.projects.find((p) => p.id === e.target.value)!))}>
+          <select value={project.id} onChange={(e) => (e.target.value === '+' ? setDialog('project') : e.target.value === '*' ? addSample() : e.target.value === '=' ? setDialog('settings') : e.target.value === '-' ? setDialog('remove') : choose(state.projects.find((p) => p.id === e.target.value)!))}>
             {state.projects.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.target})</option>)}
             <option value="+">Open another project...</option>
+            <option value="*">Add the sample project...</option>
             <option value="=">Settings for this project...</option>
             <option value="-">Remove this project...</option>
           </select><Icon name="chevron" />
@@ -197,6 +199,7 @@ function Workspace({ state }: { state: AppState }) {
         ...(train || boarded.length > 0 ? [{ name: 'Show the merge train', icon: 'train' as const, run: showTrain }] : []),
         { name: notices ? 'Turn notifications off' : 'Notify me when work needs me', icon: notices ? 'silent' : 'bell', run: toggleNotices },
         { name: 'Open a project', icon: 'folder', run: () => setDialog('project') },
+        { name: 'Add the sample project', icon: 'folder', run: addSample },
         { name: `Settings for ${project.name}`, icon: 'edit', run: () => setDialog('settings') },
         { name: `Remove ${project.name} from Switchyard`, icon: 'close', run: () => setDialog('remove') },
         ...state.projects.filter((p) => p.id !== project.id).map((p) => ({ name: `Switch to ${p.name}`, icon: 'folder' as const, run: () => choose(p) })),

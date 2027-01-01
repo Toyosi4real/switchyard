@@ -293,6 +293,19 @@ test('coming back to the page after committing elsewhere shows what no longer fi
   assert.deepEqual(page.errors, []);
 });
 
+test('the sample can still be tried once there is a project', options, async (t) => {
+  const s = await setup(t);
+  s.engine.setParallel(1);
+  s.agent.behaviour.quantities = hang;
+  const page = await openPage(t, s);
+  await page.press('k', 'Meta');
+  await page.click('Add the sample project');
+  await page.see('Count item quantities');
+  await page.see('corner-shop');
+  assert.equal(s.store.projects().length, 2);
+  assert.deepEqual(page.errors, []);
+});
+
 test('work that waits in another project is not out of sight', options, async (t) => {
   const s = await setup(t);
   git(s.repo, 'branch', 'release');
