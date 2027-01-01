@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { MERGE_STOPPED, ON_TRAIN, conflictNote, duration, type AppEvent, type Task, type Train } from '../shared/types.ts';
+import { MERGE_STOPPED, ON_TRAIN, conflictNote, duration, type AppEvent, type Status, type Task, type Train } from '../shared/types.ts';
 import { ClaudeAgent, claudeArgs, interpret } from '../server/agents/claude.ts';
 import { gitProblem, gitVersion, parseHunks } from '../server/git.ts';
 import { createServer, isTrusted } from '../server/http.ts';
@@ -164,6 +164,17 @@ test('news is what changed while nobody was looking, not what they did themselve
   assert.deepEqual(news([], [task({ status: 'review' })]), [], 'work that was there already is not news');
   assert.deepEqual(news([], [], [[train({})], [train({ status: 'arrived' })]]), ['The merge train arrived: 1 merged into main, 1 back with you (shop)']);
   assert.deepEqual(news([], [], [[train({})], [train({ status: 'stopped' })]]), []);
+});
+
+test('tasks are found by their status, in the order they were made', async (t) => {
+  const { store, add, until } = await setup(t);
+  const [a, b, c] = [add(hang), add(hang), add(hang)];
+  for (const { id } of [a, b, c]) await until(id, 'running');
+  const ids = (...statuses: Status[]): string[] => store.withStatus(...statuses).map((x) => x.id);
+  store.update(a.id, { status: 'interrupted' });
+  assert.deepEqual(ids('running', 'interrupted'), [a.id, b.id, c.id]);
+  assert.deepEqual(ids('running'), [b.id, c.id]);
+  assert.deepEqual(ids('merged'), []);
 });
 
 test('impossible status changes are refused', async (t) => {

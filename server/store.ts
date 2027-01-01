@@ -38,6 +38,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (kind, id)) STRICT;
       CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT, type TEXT NOT NULL, body TEXT NOT NULL) STRICT;
       CREATE INDEX IF NOT EXISTS activity_by_task ON events (task_id, seq) WHERE type = 'activity';
+      CREATE INDEX IF NOT EXISTS task_by_status ON records (body ->> '$.status') WHERE kind = 'task';
     `);
     const known = this.#one<string>('meta', 'id');
     this.id = known ?? randomUUID();
@@ -164,5 +165,7 @@ export class Store {
     return () => this.#bus.off('event', listener);
   }
 
-  withStatus = (...statuses: Status[]): Task[] => this.tasks().filter((t) => statuses.includes(t.status));
+  /** Found by an index: reading every task ever made, each with the output of its check, just to find the few that wait takes a hundred times longer. */
+  withStatus = (...statuses: Status[]): Task[] =>
+    this.#db.prepare(`SELECT body FROM records WHERE kind = 'task' AND body ->> '$.status' IN (${statuses.map(() => '?').join()}) ORDER BY rowid`).all(...statuses).map((r) => JSON.parse(r.body as string) as Task);
 }
