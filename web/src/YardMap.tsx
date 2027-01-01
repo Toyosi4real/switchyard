@@ -4,6 +4,8 @@ import { STATUS, lookOf } from './parts.tsx';
 
 /** How far along the line each state has travelled. */
 const REACH: Record<Status, number> = { queued: 0.05, running: 0.34, checking: 0.55, failed: 0.42, interrupted: 0.34, cancelled: 0.2, review: 0.76, merging: 0.88, merged: 1, discarded: 0 };
+/** Stopped work has got somewhere, but it goes below everything that is still on its way, and is the first to be left out when there is no room. */
+const place = ({ status }: Task): number => (status === 'cancelled' ? 0 : REACH[status]);
 const STOPS = [['Work', 0.34], ['Check', 0.55], ['Review', 0.76]] as const;
 const LANE = 58;
 const MAIN = 54;
@@ -22,7 +24,7 @@ export function YardMap({ tasks, target, clashes, onSelect }: { tasks: Task[]; t
 
   // Merged tracks sit nearest the main line, in the order they joined it, so no two tracks ever cross.
   const merged = tasks.filter((t) => t.status === 'merged').sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0)).slice(-3);
-  const open = tasks.filter((t) => t.status !== 'merged' && t.status !== 'discarded').sort((a, b) => REACH[b.status] - REACH[a.status]);
+  const open = tasks.filter((t) => t.status !== 'merged' && t.status !== 'discarded').sort((a, b) => place(b) - place(a));
   const shown = [...merged, ...open.slice(0, 9)];
   const start = 26 + shown.length * STEP + 16;
   const end = width - 34;

@@ -392,6 +392,19 @@ test('a long list of finished tasks starts with the latest few', options, async 
   assert.deepEqual(page.errors, []);
 });
 
+test('the map makes room for waiting work before stopped work', options, async (t) => {
+  const s = await setup(t);
+  for (let i = 0; i < 10; i++) await s.engine.act(s.add(hang, { title: `Given up ${i}` }).id, 'cancel');
+  s.engine.setParallel(1);
+  const busy = s.add(hang, { title: 'At work' });
+  await s.started(busy.id);
+  s.add(hang, { title: 'Next in line' });
+  const page = await openPage(t, s);
+  await page.until(`document.querySelectorAll('.yard li').length === 9`);
+  assert.deepEqual(await page.run(`[...document.querySelectorAll('.yard li .title')].slice(0, 2).map((x) => x.textContent)`), ['At work', 'Next in line']);
+  assert.deepEqual(page.errors, []);
+});
+
 test('work that waits in another project is not out of sight', options, async (t) => {
   const s = await setup(t);
   git(s.repo, 'branch', 'release');
