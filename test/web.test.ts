@@ -306,6 +306,33 @@ test('the sample can still be tried once there is a project', options, async (t)
   assert.deepEqual(page.errors, []);
 });
 
+test('an open page finds its way back after a restart, and learns what has changed', options, async (t) => {
+  const s = await setup(t);
+  const page = await openPage(t, s);
+  await page.restart(null);
+  await page.click('New task');
+  await page.see('Claude Code was not found');
+  await page.restart('test');
+  await page.until(`!document.body.innerText.includes('Claude Code was not found')`);
+  await page.press('Escape');
+  const task = s.add(write('a.txt', 'x\n'), { title: 'Made afterwards' });
+  await page.see('Made afterwards');
+  await s.until(task.id, 'review');
+  assert.deepEqual(page.errors, []);
+});
+
+test('a page that cannot reach Switchyard tries again by itself', options, async (t) => {
+  const s = await setup(t);
+  const page = await openPage(t, s);
+  await page.send('Network.enable');
+  await page.send('Network.setBlockedURLs', { urls: ['*/api/state*'] });
+  await page.send('Page.reload');
+  await page.see('Cannot connect');
+  await page.send('Network.setBlockedURLs', { urls: [] });
+  await page.see('The yard is clear');
+  assert.deepEqual(page.errors, []);
+});
+
 test('work that waits in another project is not out of sight', options, async (t) => {
   const s = await setup(t);
   git(s.repo, 'branch', 'release');

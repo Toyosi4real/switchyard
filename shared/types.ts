@@ -85,6 +85,8 @@ export interface Snapshot {
   seq: number;
   /** Which database this is. The event stream is asked for by the same name. */
   db: string;
+  /** Which start of Switchyard this is from. The event stream begins by naming its own. */
+  run: string;
   projects: Project[];
   tasks: Task[];
   settings: Settings;

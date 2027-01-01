@@ -35,7 +35,9 @@ export class Page {
   readonly #send: (method: string, params?: object) => Promise<Record<string, unknown>>;
   /** Errors thrown by the page and anything it wrote to console.error. */
   readonly errors: string[];
-  constructor(send: Page['send'], errors: string[]) { this.#send = send; this.errors = errors; }
+  /** Ends the server and starts another at the same address, which finds this version of Claude Code. */
+  readonly restart: (claudeVersion: string | null) => Promise<void>;
+  constructor(send: Page['send'], errors: string[], restart: Page['restart']) { this.#send = send; this.errors = errors; this.restart = restart; }
   send = (method: string, params?: object): Promise<Record<string, unknown>> => this.#send(method, params);
 
   async run<T>(expression: string): Promise<T> {
@@ -71,8 +73,29 @@ export class Page {
 
 /** Serves the given engine with the real interface, and opens it in a headless browser. */
 export async function openPage(t: TestContext, { store, engine, first }: Pick<Awaited<ReturnType<typeof setup>>, 'store' | 'engine' | 'first'>, hash = ''): Promise<Page> {
-  const server = createServer({ store, engine, staticDir: await buildInterface(), claudeVersion: 'test' });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const staticDir = await buildInterface();
+  const serve = async (claudeVersion: string | null, port = 0) => {
+    const made = createServer({ store, engine, staticDir, claudeVersion });
+    // While nothing listens there, another program on a busy machine may be given the address for a moment.
+    for (const end = Date.now() + 45_000; ;) {
+      try {
+        await new Promise<void>((resolve, reject) => { made.once('error', reject); made.listen(port, '127.0.0.1', () => { made.off('error', reject); resolve(); }); });
+        break;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE' || Date.now() > end) throw e;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+    return made;
+  };
+  let server = await serve('test');
+  const { port } = server.address() as { port: number };
+  const restart = async (claudeVersion: string | null): Promise<void> => {
+    const ended = new Promise((resolve) => server.close(resolve));
+    server.closeAllConnections();
+    await ended;
+    server = await serve(claudeVersion, port);
+  };
   first(async () => {
     server.closeAllConnections();
     server.close();
@@ -118,10 +141,10 @@ export async function openPage(t: TestContext, { store, engine, first }: Pick<Aw
   });
   const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
-  const page = new Page((method, params) => call(method, params, sessionId as string), errors);
+  const page = new Page((method, params) => call(method, params, sessionId as string), errors, restart);
   await page.send('Runtime.enable');
   await page.send('Page.enable');
-  await page.send('Page.navigate', { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/${hash}` });
+  await page.send('Page.navigate', { url: `http://127.0.0.1:${port}/${hash}` });
   // Keys pressed before the interface is up would go nowhere.
   await page.until(`document.querySelector('h1')`);
   return page;

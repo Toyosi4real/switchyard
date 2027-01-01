@@ -38,8 +38,12 @@ const KEEP_LIVE = 1000;
 const upsert = <T extends { id: string }>(items: T[], item: T): T[] =>
   items.some((x) => x.id === item.id) ? items.map((x) => (x.id === item.id ? item : x)) : [...items, item];
 
-function reduce(state: AppState | null, message: { snapshot: Snapshot } | { event: AppEvent }): AppState | null {
+function reduce(state: AppState | null, message: { snapshot: Snapshot } | { restarted: Snapshot } | { event: AppEvent }): AppState | null {
   if ('snapshot' in message) return { ...message.snapshot, live: [], dropped: message.snapshot.seq };
+  if ('restarted' in message) {
+    const { claudeVersion, sandboxed, checkMinutes } = message.restarted;
+    return state && { ...state, claudeVersion, sandboxed, checkMinutes };
+  }
   const { event } = message;
   if (!state || event.seq <= state.seq) return state;
   const next = { ...state, seq: event.seq };
@@ -69,20 +73,32 @@ export function useAppState(): { state: AppState | null; connected: boolean; fai
   useEffect(() => {
     let source: EventSource | null = null;
     let closed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const again = (): void => { clearTimeout(timer); timer = setTimeout(load, 2000); };
     const load = (): void => {
       request<Snapshot>('/api/state').then((snapshot) => {
         if (closed) return;
+        setFailed(null);
         dispatch({ snapshot });
         source = new EventSource(`/api/stream?after=${snapshot.seq}&db=${snapshot.db}`);
         source.onopen = () => setConnected(true);
-        source.onerror = () => setConnected(false);
+        // The events tell everything but what Switchyard finds out as it starts, such as whether Claude Code has been installed by now.
+        let { run } = snapshot;
+        source.addEventListener('run', (m: MessageEvent<string>) => {
+          if (m.data !== run) request<Snapshot>('/api/state').then((restarted) => { run = restarted.run; dispatch({ restarted }); }, () => { /* lost again, and told again next time */ });
+        });
+        source.onerror = () => {
+          setConnected(false);
+          // The browser tries again by itself, except when it got an answer it did not understand.
+          if (source?.readyState === EventSource.CLOSED) again();
+        };
         source.onmessage = (m: MessageEvent<string>) => dispatch({ event: JSON.parse(m.data) as AppEvent });
         // The server no longer has the log this page was following. Start again from what it has now.
         source.addEventListener('reset', () => { source?.close(); load(); });
-      }, (error: Error) => setFailed(error.message));
+      }, (error: Error) => { if (!closed) { setFailed(error.message); again(); } });
     };
     load();
-    return () => { closed = true; source?.close(); };
+    return () => { closed = true; clearTimeout(timer); source?.close(); };
   }, []);
   return { state, connected, failed };
 }

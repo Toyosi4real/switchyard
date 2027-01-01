@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -40,6 +41,7 @@ async function readJson(req: http.IncomingMessage): Promise<Record<string, unkno
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 export function createServer({ store, engine, staticDir, claudeVersion }: ServerOptions): http.Server {
+  const run = randomUUID();
   const stream = (req: http.IncomingMessage, res: http.ServerResponse, url: URL): void => {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
     // A browser that reconnects says which event it saw last, and gets everything it missed.
@@ -48,6 +50,7 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
     // Following on from there would show old tasks for ever, so it is told to load everything again.
     const db = url.searchParams.get('db');
     if ((db !== null && db !== store.id) || !store.canReplay(after)) return void res.end('event: reset\ndata: {}\n\n');
+    res.write(`event: run\ndata: ${run}\n\n`);
     const stop = store.subscribe(after, (event) => res.write(`id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`));
     const beat = setInterval(() => res.write(': still here\n\n'), 20_000);
     res.on('close', () => { stop(); clearInterval(beat); });
@@ -57,7 +60,7 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
     const [kind, id, verb] = url.pathname.slice('/api/'.length).split('/');
     const route = `${req.method} ${kind}${id ? '/:id' : ''}${verb ? `/${verb}` : ''}`;
     switch (route) {
-      case 'GET state': return { seq: store.lastSeq(), db: store.id, projects: store.projects(), tasks: store.tasks(), settings: store.settings(), trains: store.trains(), claudeVersion, sandboxed: canSandbox, checkMinutes: engine.checkMinutes } satisfies Snapshot;
+      case 'GET state': return { seq: store.lastSeq(), db: store.id, run, projects: store.projects(), tasks: store.tasks(), settings: store.settings(), trains: store.trains(), claudeVersion, sandboxed: canSandbox, checkMinutes: engine.checkMinutes } satisfies Snapshot;
       case 'GET tasks/:id/activity': return store.activity(id!);
       case 'GET tasks/:id/output': return { output: engine.output(id!) };
       case 'GET tasks/:id/diff': return await engine.diff(id!);

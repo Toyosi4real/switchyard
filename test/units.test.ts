@@ -257,7 +257,7 @@ test('serves the API and nothing outside its folder', async (t) => {
   assert.equal(((await (await fetch(`${base}/api/state`)).json()) as { projects: unknown[] }).projects.length, 0);
   const stream = await fetch(`${base}/api/stream?after=0`);
   const first = new TextDecoder().decode((await stream.body!.getReader().read()).value);
-  assert.match(first, /^id: 1\ndata: \{"type":"project"/);
+  assert.match(first, /^event: run\ndata: \S+\n\nid: 1\ndata: \{"type":"project"/);
 });
 
 test('a request to merge is answered once the merge is under way, not when it is over', async (t) => {
@@ -296,7 +296,7 @@ test('a page that was following a different database is told to load everything 
   reopened.close();
 
   add(hang);
-  assert.match(await start(`after=${seq}&db=${db}`), /^id: \d+\ndata: \{"type":"task"/, 'the usual case just carries on');
+  assert.match(await start(`after=${seq}&db=${db}`), /^event: run\ndata: \S+\n\nid: \d+\ndata: \{"type":"task"/, 'the usual case just carries on');
   assert.equal(await start(`after=${seq}&db=another`), 'event: reset\ndata: {}\n\n');
   assert.equal(await start(`after=${seq + 1000}&db=${db}`), 'event: reset\ndata: {}\n\n');
   assert.equal(await start(`after=0&db=${db}`, { 'last-event-id': String(seq + 1000) }), 'event: reset\ndata: {}\n\n', 'a browser that reconnects names its place in a header');

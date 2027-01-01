@@ -18,7 +18,7 @@ const GROUPS: { title: string; has: Task['status'][] }[] = [
 
 export function App() {
   const { state, connected, failed } = useAppState();
-  if (failed) return <main className="blank"><h1>Cannot connect</h1><p>{failed}</p></main>;
+  if (failed) return <main className="blank"><h1>Cannot connect</h1><p>{failed}</p><p className="quiet" role="status">Trying again every few seconds</p></main>;
   if (!state) return <main className="blank" aria-busy="true" />;
   return (
     <>
