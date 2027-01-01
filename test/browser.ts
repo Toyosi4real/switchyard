@@ -58,7 +58,7 @@ export class Page {
 
   /** Clicks the first button, or row of the search, that starts with this text or has it as its label, once it can be clicked. */
   async click(name: string): Promise<void> {
-    const button = `[...document.querySelectorAll('button, [role=option]')].filter((b) => !b.disabled && b.checkVisibility()).find((b) => b.innerText.trim().startsWith(${JSON.stringify(name)}) || b.ariaLabel === ${JSON.stringify(name)})`;
+    const button = `[...document.querySelectorAll('button, [role=option]')].filter((b) => !b.disabled && b.checkVisibility()).find((b) => b.textContent.trim().startsWith(${JSON.stringify(name)}) || b.ariaLabel === ${JSON.stringify(name)})`;
     await this.until(button);
     await this.run(`${button}.click()`);
   }

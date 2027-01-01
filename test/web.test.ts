@@ -107,6 +107,26 @@ test('what a check prints can be read while it runs, on the change and on the me
   assert.deepEqual(page.errors, []);
 });
 
+test('a file marked as viewed stays so until the agent changes it', options, async (t) => {
+  const s = await setup(t);
+  const task = s.add(async (c) => { await write('a.txt', 'new\n')(c); await write('b.txt', c.resume ? 'second\n' : 'first\n')(c); });
+  await s.until(task.id, 'review');
+  const page = await openPage(t, s, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
+  await page.see('0 of 2 viewed');
+  const open = `[...document.querySelectorAll('details')].map((d) => d.open).join()`;
+  await page.click('Viewed a.txt');
+  await page.click('Viewed b.txt');
+  await page.see('2 of 2 viewed');
+  await page.until(`${open} === 'false,false'`);
+  await page.click('Viewed b.txt');
+  await page.until(`${open} === 'false,true'`);
+  await page.click('Viewed b.txt');
+  await s.engine.act(task.id, 'revise', 'again');
+  await page.see('1 of 2 viewed');
+  await page.until(`${open} === 'false,true' && document.body.innerText.includes('second')`);
+  assert.deepEqual(page.errors, []);
+});
+
 test('a mistyped check is corrected on finished work, which is then checked again', options, async (t) => {
   const s = await setup(t);
   const task = s.add(write('a.txt', 'x\n'), { check: 'tets -f a.txt' });
