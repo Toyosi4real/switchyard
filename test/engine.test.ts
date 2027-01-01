@@ -521,6 +521,18 @@ test('removing the sample project deletes the sample itself', async (t) => {
   assert.equal(store.projects().length, 1, 'the other project is untouched');
 });
 
+test('what a check writes does not become part of the change', async (t) => {
+  const { engine, store, add, until } = await setup(t);
+  const task = add(async (c) => { await write('a.txt', c.resume ? 'second\n' : 'first\n')(c); }, { check: 'echo report > report.txt; echo changed > b.txt' });
+  const first = await until(task.id, 'review');
+  assert.equal(first.checkResult!.ok, true);
+  await engine.act(task.id, 'revise', 'again');
+  await until(task.id, 'queued', 'running', 'checking');
+  await until(task.id, 'review');
+  assert.notEqual(store.task(task.id)!.head, first.head);
+  assert.deepEqual((await engine.diff(task.id)).map((f) => f.path), ['a.txt']);
+});
+
 test('a failed check can be run again without starting the agent', async (t) => {
   const { root, repo, engine, store, agent, add, until } = await setup(t);
   const fixed = path.join(root, 'fixed');

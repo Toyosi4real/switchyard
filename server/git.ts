@@ -248,6 +248,12 @@ export class Worktree {
     return await this.head() === commit && (await this.#run('status', '--porcelain')).trim() === '';
   }
 
+  /** Back to exactly this commit. Files Git is told to ignore stay, such as caches that make the next check faster. */
+  async restore(commit: string): Promise<void> {
+    await this.#run('reset', '--hard', '--quiet', commit);
+    await this.#run('clean', '-d', '--force', '--quiet');
+  }
+
   async commitAll(message: string): Promise<string> {
     await this.#run('add', '--all');
     const clean = (await exec(this.#args(['diff', '--cached', '--quiet']), this.path)).code === 0;

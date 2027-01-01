@@ -285,7 +285,8 @@ export class Engine {
       }
       if (task.check) {
         store.update(id, { status: 'checking' });
-        const result = await this.#check(task.check, task.worktree, project, signal);
+        // Whatever the check wrote, such as a report or an updated snapshot, is not the agent's work and must not end up in its next commit.
+        const result = await this.#check(task.check, task.worktree, project, signal).finally(() => tree.restore(task.head));
         if (stopped()) return;
         store.log({ taskId: id, kind: 'system', text: result.ok ? 'The check passed' : 'The check failed' });
         store.update(id, { checkResult: { ...result, where: 'branch' } });
