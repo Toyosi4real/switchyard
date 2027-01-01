@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -68,10 +69,15 @@ export class Engine {
     this.pump();
   }
 
-  /** Each check gets a temporary home folder, and one cut short by a crash never removed its own. */
+  /** Each check gets a temporary home folder, and one cut short by a crash never removed its own. The check itself may still be running, too. */
   async #sweep(): Promise<void> {
     for (const name of await fs.readdir(this.#dataDir).catch(() => [])) {
-      if (name.startsWith('check-')) await fs.rm(path.join(this.#dataDir, name), { recursive: true, force: true }).catch(() => {});
+      if (!name.startsWith('check-')) continue;
+      if (name.endsWith('.pid')) {
+        const pid = Number(await fs.readFile(path.join(this.#dataDir, name), 'utf8').catch(() => ''));
+        if (pid > 0 && isOurProcess(pid, path.basename(name, '.pid'))) killGroup(pid);
+      }
+      await fs.rm(path.join(this.#dataDir, name), { recursive: true, force: true }).catch(() => {});
     }
   }
 
@@ -315,10 +321,11 @@ export class Engine {
     const link = path.join(cwd, 'node_modules');
     const lent = await fs.access(modules).then(() => fs.symlink(modules, link)).then(() => true, () => false);
     try {
-      return await runCheck(command, { cwd, tmp, readable: lent ? [modules] : [], timeoutMs: minutes * 60_000, timeoutHint: 'To allow more time, raise the limit in the settings of this project, then run the check again.', signal });
+      return await runCheck(command, { cwd, tmp, readable: lent ? [modules] : [], timeoutMs: minutes * 60_000, timeoutHint: 'To allow more time, raise the limit in the settings of this project, then run the check again.', signal, mark: { text: path.basename(tmp), started: (pid) => writeFileSync(`${tmp}.pid`, String(pid)) } });
     } finally {
       if (lent) await fs.unlink(link).catch(() => { /* the check removed it */ });
       await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(`${tmp}.pid`, { force: true });
     }
   }
 

@@ -326,6 +326,17 @@ async function startProgram(t: TestContext, env: NodeJS.ProcessEnv) {
   });
 }
 
+const postTo = (port: number) => async (url: string, body: object): Promise<{ id: string }> =>
+  await (await fetch(`http://127.0.0.1:${port}/api/${url}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json() as { id: string };
+
+/** The number of a process, once it has been written to a file. */
+async function pidIn(t: TestContext, file: string): Promise<number> {
+  let pid = 0;
+  while (!pid) { pid = Number(await fs.readFile(file, 'utf8').catch(() => '0')); await new Promise((resolve) => setTimeout(resolve, 20)); }
+  t.after(() => { try { process.kill(pid, 'SIGKILL'); } catch { /* gone, as it should be */ } });
+  return pid;
+}
+
 test('closing the terminal stops the agents too', { timeout: 120_000 }, async (t) => {
   const { root, repo } = await setup(t);
   const bin = path.join(root, 'bin');
@@ -334,12 +345,10 @@ test('closing the terminal stops the agents too', { timeout: 120_000 }, async (t
   // Stands in for Claude Code, and would work for a long time.
   await fs.writeFile(path.join(bin, 'claude'), `#!/bin/sh\n[ "$1" = --version ] && { echo test; exit; }\necho $$ > '${pidFile}.new' && mv '${pidFile}.new' '${pidFile}'\nexec sleep 100\n`, { mode: 0o755 });
   const { child, port } = await startProgram(t, { SWITCHYARD_HOME: path.join(root, 'home'), PATH: `${bin}:${process.env.PATH}` });
-  const post = async (url: string, body: object): Promise<{ id: string }> => await (await fetch(`http://127.0.0.1:${port}/api/${url}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json() as { id: string };
+  const post = postTo(port);
   const project = await post('projects', { path: repo });
   await post('tasks', { projectId: project.id, title: 'Long work', prompt: 'x', model: 'm', check: '', budgetUsd: 1 });
-  let agent = 0;
-  while (!agent) { agent = Number(await fs.readFile(pidFile, 'utf8').catch(() => '0')); await new Promise((resolve) => setTimeout(resolve, 20)); }
-  t.after(() => { try { process.kill(agent, 'SIGKILL'); } catch { /* gone, as it should be */ } });
+  const agent = await pidIn(t, pidFile);
   const gone = new Promise((resolve) => child.once('exit', resolve));
   // Nobody is left to read what it writes.
   child.stdout.destroy();
@@ -347,6 +356,30 @@ test('closing the terminal stops the agents too', { timeout: 120_000 }, async (t
   child.kill('SIGHUP');
   assert.equal(await gone, 0);
   assert.throws(() => process.kill(agent, 0), /ESRCH/);
+});
+
+test('a check that outlived a crash is stopped at the next start', { timeout: 120_000 }, async (t) => {
+  const { root, repo } = await setup(t);
+  const bin = path.join(root, 'bin');
+  const home = path.join(root, 'home');
+  await fs.mkdir(bin);
+  await fs.writeFile(path.join(bin, 'claude'), `#!/bin/sh\n[ "$1" = --version ] && { echo test; exit; }\necho x > new.txt\necho '{"type":"result","subtype":"success"}'\n`, { mode: 0o755 });
+  const env = { SWITCHYARD_HOME: home, PATH: `${bin}:${process.env.PATH}` };
+  const { child, port } = await startProgram(t, env);
+  const post = postTo(port);
+  const project = await post('projects', { path: repo });
+  const task = await post('tasks', { projectId: project.id, title: 'Endless check', prompt: 'x', model: 'm', check: 'echo $$ > pid.new && mv pid.new pid.txt && sleep 100', budgetUsd: 1 });
+  const check = await pidIn(t, path.join(home, 'worktrees', task.id, 'pid.txt'));
+  const gone = new Promise((resolve) => child.once('exit', resolve));
+  child.kill('SIGKILL');
+  await gone;
+  assert.ok(process.kill(check, 0), 'it does not end with Switchyard');
+  await startProgram(t, env);
+  for (const end = Date.now() + 20_000; ;) {
+    try { process.kill(check, 0); } catch { break; }
+    assert.ok(Date.now() < end, 'it is still running');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 });
 
 test('settings that are present but empty mean the usual values', { timeout: 120_000 }, async (t) => {

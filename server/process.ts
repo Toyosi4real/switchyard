@@ -52,7 +52,7 @@ function profile(workdir: string, tmp: string, readable: string[]): string {
 // because that is where pnpm, yarn, make and other test runners usually live. The rest of the user's PATH stays out.
 const CHECK_PATH = [...new Set([path.dirname(realpathSync(process.execPath)), nodePrefix + '/bin', '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'])].join(':');
 
-export interface RunOptions { cwd: string; tmp: string; readable: string[]; timeoutMs: number; /** Added to the output of a check that ran out of time: what the person can do about it. */ timeoutHint?: string; signal: AbortSignal }
+export interface RunOptions { cwd: string; tmp: string; readable: string[]; timeoutMs: number; /** Added to the output of a check that ran out of time: what the person can do about it. */ timeoutHint?: string; signal: AbortSignal; /** Put on the command line, so that the check can be recognised after a crash, and told the number of its process. */ mark?: { text: string; started(pid: number): void } }
 const MAX_OUTPUT = 60_000;
 
 /** What a terminal would be left showing: no colour codes, and only the last state of a line that kept rewriting itself. */
@@ -65,13 +65,15 @@ export const settled = (output: string): string =>
  */
 export async function runCheck(command: string, o: RunOptions): Promise<{ ok: boolean; output: string; ms: number }> {
   const started = performance.now();
-  const shell = ['/bin/sh', '-c', command];
+  // A shell hands its process over to the last command it runs, and the mark would be lost with it. An `exit` after the command keeps it there.
+  const shell = o.mark ? ['/bin/sh', '-c', `${command}\n\nexit $?`, '/bin/sh', o.mark.text] : ['/bin/sh', '-c', command];
   const [bin, ...args] = canSandbox ? ['/usr/bin/sandbox-exec', '-p', profile(o.cwd, o.tmp, o.readable), ...shell] : shell;
   return await new Promise((resolve) => {
     const child = spawn(bin!, args, {
       cwd: o.cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
       env: { PATH: CHECK_PATH, HOME: real(o.tmp), TMPDIR: real(o.tmp), LANG: 'en_US.UTF-8', CI: '1', NO_COLOR: '1' },
     });
+    if (child.pid) o.mark?.started(child.pid);
     let output = '';
     let reason = '';
     let cut = false;
