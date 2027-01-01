@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { access, copyFile, rm } from 'node:fs/promises';
+import { access, copyFile, readFile, readdir, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { DiffHunk, DiffStats, FileDiff } from '../shared/types.ts';
 
@@ -107,7 +107,6 @@ export class Repo {
 
   /** Finds the worktree's metadata through the main repository, never through files an agent can edit. */
   async worktree(dir: string): Promise<Worktree> {
-    const { readdir, readFile, realpath } = await import('node:fs/promises');
     const root = path.join(this.gitDir, 'worktrees');
     const wanted = path.join(await realpath(dir), '.git');
     for (const name of await readdir(root).catch(() => [])) {
@@ -155,8 +154,20 @@ export class Repo {
     return holders[0] ?? null;
   }
 
+  /** True while a rebase of this branch is under way. Nobody has it checked out then, but the rebase will fail at its end if the branch has moved. */
+  async #rebasing(branch: string): Promise<boolean> {
+    const linked = (await readdir(path.join(this.gitDir, 'worktrees')).catch(() => [])).map((name) => path.join(this.gitDir, 'worktrees', name));
+    for (const dir of [this.gitDir, ...linked]) {
+      for (const kind of ['rebase-merge', 'rebase-apply']) {
+        if ((await readFile(path.join(dir, kind, 'head-name'), 'utf8').catch(() => '')).trim() === `refs/heads/${branch}`) return true;
+      }
+    }
+    return false;
+  }
+
   /** Refuses when moving the branch would have to change files the user has edited. */
   async assertClean(branch: string, again = 'approve again'): Promise<string | null> {
+    if (await this.#rebasing(branch)) throw new GitError(`You are in the middle of rebasing ${branch}. Finish or abort that, then ${again}.`);
     const holder = await this.#holder(branch);
     if (holder && (await git(['status', '--porcelain', '--untracked-files=no'], holder)).trim()) {
       throw new GitError(`You have uncommitted changes in ${holder}. Commit or stash them, then ${again}.`);

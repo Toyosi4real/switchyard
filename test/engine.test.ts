@@ -117,6 +117,24 @@ test('merging never overwrites the user\'s uncommitted work', async (t) => {
   assert.equal(await read(repo, 'b.txt'), 'my own edit\n');
 });
 
+test('merging waits for the user to finish rebasing the branch', async (t) => {
+  const { repo, engine, store, add, until } = await setup(t);
+  const task = add(write('a.txt', 'agent\n'));
+  await until(task.id, 'review');
+  await fs.writeFile(path.join(repo, 'b.txt'), 'mine\n');
+  git(repo, 'commit', '-qam', 'mine');
+  const before = git(repo, 'rev-parse', 'main');
+  // Stops to let the last commit be edited, as an interactive rebase does.
+  git(repo, '-c', "sequence.editor=sed -i.bak 's/^pick/edit/'", 'rebase', '-q', '-i', 'HEAD^');
+  await engine.act(task.id, 'approve');
+  assert.match(store.task(task.id)!.note, /in the middle of rebasing main/);
+  await assert.rejects(engine.startTrain(task.projectId, [task.id]), /rebasing main/);
+  assert.equal(git(repo, 'rev-parse', 'main'), before);
+  git(repo, 'rebase', '--continue');
+  await engine.act(task.id, 'approve');
+  assert.equal(store.task(task.id)!.status, 'merged');
+});
+
 test('merging leaves an untracked file of the same name alone', async (t) => {
   const { repo, engine, store, add, until } = await setup(t);
   const task = add(write('new.txt', 'agent\n'));
