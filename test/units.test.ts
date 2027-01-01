@@ -107,6 +107,8 @@ test('turns Claude Code output into activity', () => {
     [{ kind: 'say', text: 'Fixed a.js' }, { kind: 'tool', tool: 'Edit', text: '', file: 'src/a.js' }]);
   assert.deepEqual(interpret({ type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }, { type: 'tool_result', is_error: true, content: [{ type: 'text', text: 'bad' }] }] } }, '/w/t'), [{ kind: 'error', text: 'bad' }]);
   assert.deepEqual(interpret({ type: 'user', message: { content: [{ type: 'tool_result', is_error: true, content: '<tool_use_error>There is no /w/t/src/b.js</tool_use_error>' }] } }, '/w/t'), [{ kind: 'error', text: 'There is no src/b.js' }]);
+  const search = (input: Record<string, unknown>): string => interpret({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Grep', input }] } }, '/w/t')[0]!.text;
+  assert.deepEqual([{}, { path: '/w/t' }, { path: '/w/t/src' }, { glob: '*.js' }, { path: '/w/t/src', glob: '*.js' }].map((x) => search({ pattern: 'total', ...x })), ['total', 'total', 'total in src', 'total in *.js', 'total in src/*.js']);
   assert.deepEqual(interpret({ type: 'something_new' }, '/w/t'), []);
 });
 

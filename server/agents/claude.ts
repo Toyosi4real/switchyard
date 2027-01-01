@@ -25,9 +25,11 @@ export function interpret(line: Line, worktree: string): Pick<Activity, 'kind' |
     return blocks.flatMap((b): Pick<Activity, 'kind' | 'text' | 'tool' | 'file'>[] => {
       if (b.type === 'text' && b.text?.trim()) return [{ kind: 'say', text: clip(near(b.text)) }];
       if (b.type !== 'tool_use' || !b.name) return [];
-      const { file_path: file, pattern } = (b.input ?? {}) as { file_path?: string; pattern?: string };
+      const { file_path: file, pattern, path: folder, glob } = (b.input ?? {}) as { file_path?: string; pattern?: string; path?: string; glob?: string };
       const relative = file ? path.relative(worktree, file) : undefined;
-      return [{ kind: 'tool', tool: b.name, text: pattern ?? '', ...(relative ? { file: relative } : {}) }];
+      // A search is only as telling as where it looked.
+      const where = [folder && path.relative(worktree, folder), glob].filter(Boolean).join('/');
+      return [{ kind: 'tool', tool: b.name, text: [pattern, where && `in ${where}`].filter(Boolean).join(' '), ...(relative ? { file: relative } : {}) }];
     });
   }
   // Successful results repeat file contents the person can already see, so only failures are shown.
