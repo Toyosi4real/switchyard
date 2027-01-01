@@ -377,6 +377,21 @@ test('a page that cannot reach Switchyard tries again by itself', options, async
   assert.deepEqual(page.errors, []);
 });
 
+test('a long list of finished tasks starts with the latest few', options, async (t) => {
+  const s = await setup(t);
+  for (let i = 1; i <= 12; i++) {
+    const { id } = s.add(hang, { title: `Number ${i}.` });
+    await s.engine.act(id, 'cancel');
+  }
+  const page = await openPage(t, s);
+  const titles = `[...document.querySelectorAll('.list li .task-title')].map((x) => x.textContent).join(' ')`;
+  const numbers = (from: number, to: number): string => Array.from({ length: from - to + 1 }, (_, i) => `Number ${from - i}.`).join(' ');
+  await page.until(`${titles} === '${numbers(12, 5)}'`);
+  await page.click('Show 4 more');
+  await page.until(`${titles} === '${numbers(12, 1)}'`);
+  assert.deepEqual(page.errors, []);
+});
+
 test('work that waits in another project is not out of sight', options, async (t) => {
   const s = await setup(t);
   git(s.repo, 'branch', 'release');

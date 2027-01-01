@@ -57,6 +57,7 @@ aside button { background: none; border-color: transparent; } aside button:hover
 .find { margin: 6px 14px 0; justify-content: flex-start; color: var(--soft); font-weight: 400; padding-inline: 12px; } .find kbd { margin-left: auto; }
 .list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 14px 20px; scrollbar-width: thin; scrollbar-color: var(--shell-line) transparent; }
 .list h2 { font-size: 13px; font-weight: 500; color: var(--soft); padding: 20px 12px 6px; display: flex; justify-content: space-between; }
+.more { width: 100%; justify-content: flex-start; padding-left: 39px; color: var(--soft); font-weight: 400; font-size: 14px; }
 .empty { padding: 20px 12px; color: var(--soft); }
 .task { width: 100%; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 1px 11px; text-align: left; padding: 9px 12px; white-space: normal; align-items: center; } .task[aria-current] { background: var(--shell-on); box-shadow: inset 0 0 0 1px var(--shell-line); } .task-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .task-line { grid-column: 2; color: var(--soft); font-size: 13px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .signal { width: 16px; height: 16px; flex: none; color: var(--soft); } .signal.busy { color: var(--amber); animation: spin 1.6s linear infinite; } .signal.bad { color: var(--red); } .signal.ready { color: var(--blue); } .signal.done { color: var(--green); } .signal.paused { color: var(--amber); }

@@ -9,6 +9,8 @@ import { Icon, Mark, Signal, money, plural } from './parts.tsx';
 import { TaskView } from './TaskView.tsx';
 
 const DISMISSED = 'switchyard.train.dismissed';
+/** How many finished tasks the list shows until it is asked for the rest. The search finds them all. */
+const RECENT = 8;
 const GROUPS: { title: string; has: Task['status'][] }[] = [
   { title: 'Needs you', has: ['review', 'failed', 'interrupted'] },
   { title: 'Working', has: ['running', 'checking', 'merging'] },
@@ -71,6 +73,7 @@ function Workspace({ state }: { state: AppState }) {
   const [dialog, setDialog] = useState<'task' | 'project' | 'settings' | 'remove' | 'search' | null>(null);
   const [error, setError] = useState('');
   const [said, setSaid] = useState('');
+  const [allShown, setAllShown] = useState(false);
   const [notices, setNoticesOn] = useState(wantsNotices);
   const toggleNotices = () => { setNotices(!notices).then(() => { setNoticesOn(!notices); setError(''); }, (e: Error) => setError(e.message)); };
   useNews(state, (news) => {
@@ -155,11 +158,13 @@ function Workspace({ state }: { state: AppState }) {
           {tasks.length === 0 && <p className="empty">No tasks yet. Add one and an agent starts on it right away.</p>}
           {GROUPS.map(({ title, has }) => {
             const group = tasks.filter((t) => has.includes(t.status));
-            if (title === 'Finished') group.reverse();
+            if (title === 'Finished') group.reverse().sort((a, b) => (b.finishedAt ?? b.createdAt) - (a.finishedAt ?? a.createdAt));
+            const hidden = title === 'Finished' && !allShown ? group.slice(RECENT).filter((t) => t.id !== taskId).length : 0;
+            const listed = hidden ? group.filter((t, i) => i < RECENT || t.id === taskId) : group;
             return group.length > 0 && (
               <section key={title}>
                 <h2>{title} <span>{group.length}</span></h2>
-                <ul>{group.map((t) => (
+                <ul>{listed.map((t) => (
                   <li key={t.id}>
                     <button className="task" aria-current={t.id === taskId ? 'true' : undefined} onClick={() => setTaskId(t.id)}>
                       <Signal task={t} />
@@ -168,6 +173,7 @@ function Workspace({ state }: { state: AppState }) {
                     </button>
                   </li>
                 ))}</ul>
+                {hidden > 0 && <button className="more" onClick={() => setAllShown(true)}>Show {hidden} more</button>}
               </section>
             );
           })}
