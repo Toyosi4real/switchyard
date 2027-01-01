@@ -11,6 +11,7 @@ import { gitProblem, gitVersion, parseHunks } from '../server/git.ts';
 import { createServer, isTrusted } from '../server/http.ts';
 import { isOurProcess, runCheck, settled } from '../server/process.ts';
 import { Store } from '../server/store.ts';
+import { folderOf, nameOf } from '../web/src/names.ts';
 import { newsBetween } from '../web/src/news.ts';
 import { git, hang, setup, write } from './helpers.ts';
 
@@ -184,6 +185,13 @@ test('time spent is written the way a person would say it', () => {
   const said = (seconds: number): string => duration(seconds * 1000);
   assert.deepEqual([0, 0.9, 42, 59.999, 60, 185, 3599, 3600, 4350, 90_000].map(said), ['0s', '0s', '42s', '59s', '1m 00s', '3m 05s', '59m 59s', '1h 00m', '1h 12m', '25h 00m']);
   assert.equal(duration(-500), '0s', 'a clock that is a little behind never shows a negative time');
+});
+
+test('projects that share a name can be told apart', () => {
+  const at = (id: string, path: string, target: string) => ({ id, name: path.split('/').at(-1)!, path, target });
+  const all = [at('1', '/code/shop/app', 'main'), at('2', '/code/bank/app', 'main'), at('3', '/code/bank/app', 'next'), at('4', '/code/site', 'main')];
+  assert.deepEqual(all.map((p) => nameOf(p, all)), ['shop/app', 'bank/app (main)', 'bank/app (next)', 'site']);
+  assert.deepEqual(all.map((p) => folderOf(p, all)), ['shop/app', 'bank/app', 'bank/app', 'site']);
 });
 
 test('news is what changed while nobody was looking, not what they did themselves', () => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { MERGE_STOPPED, ON_TRAIN, isActive, isConflicted, type Project, type Task, type Train } from '../../shared/types.ts';
+import { nameOf } from './names.ts';
 
 export interface News { /** What it is about, so that a later word on the same thing can replace this one. */ id: string; projectId: string; taskId: string | null; title: string; text: string }
 interface Seen { projects: readonly Project[]; tasks: readonly Task[]; trains: readonly Train[] }
@@ -7,7 +8,7 @@ interface Seen { projects: readonly Project[]; tasks: readonly Task[]; trains: r
 /** What a person who looked away between these two moments would want to be told. */
 export function newsBetween(before: Seen, after: Seen): News[] {
   const news: News[] = [];
-  const place = (id: string): string => after.projects.find((p) => p.id === id)?.name ?? '';
+  const place = (id: string): string => { const project = after.projects.find((p) => p.id === id); return project ? nameOf(project, after.projects) : ''; };
   for (const task of after.tasks) {
     const was = before.tasks.find((t) => t.id === task.id);
     if (!was || was === task || was.status === task.status) continue;

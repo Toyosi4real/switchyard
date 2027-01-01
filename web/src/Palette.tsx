@@ -1,5 +1,6 @@
 import { useState, type KeyboardEvent } from 'react';
 import type { Project, Task } from '../../shared/types.ts';
+import { nameOf } from './names.ts';
 import { Dialog, Icon, Signal, stateOf, type IconName } from './parts.tsx';
 
 export interface Command { name: string; icon: IconName; run(): void }
@@ -9,7 +10,7 @@ export function Palette({ tasks, projects, project, commands, onSelect, onClose 
   const [query, setQuery] = useState('');
   const [at, setAt] = useState(0);
   const has = (text: string): boolean => query.toLowerCase().split(/\s+/).every((w) => text.toLowerCase().includes(w));
-  const home = (t: Task): string => (t.projectId === project.id ? '' : projects.find((p) => p.id === t.projectId)?.name ?? '');
+  const home = (t: Task): string => { const p = projects.find((x) => x.id === t.projectId); return !p || p.id === project.id ? '' : nameOf(p, projects); };
   const found = tasks.filter((t) => has(`${t.title} ${stateOf(t)} ${home(t)}`)).reverse();
   const rows = [
     ...commands.filter((c) => has(c.name)).map((c) => ({ key: c.name, icon: <Icon name={c.icon} />, name: c.name, hint: '', run: c.run })),

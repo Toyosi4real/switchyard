@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { canBoard, isConflicted, type Clash, type Project, type Task } from '../../shared/types.ts';
 import { api, useAppState, useLoaded, useRoute, type AppState } from './api.ts';
 import { NewTaskDialog, ProjectDialog, ProjectSettingsDialog, RemoveProjectDialog } from './Dialogs.tsx';
+import { folderOf, nameOf } from './names.ts';
 import { notify, setNotices, useNews, wantsNotices } from './news.ts';
 import { Overview } from './Overview.tsx';
 import { Palette } from './Palette.tsx';
@@ -138,7 +139,7 @@ function Workspace({ state }: { state: AppState }) {
         <div className="brand"><Mark /><strong>Switchyard</strong><button className="icon-button" aria-label="Notify me when work needs me" title={notices ? 'You are told when work needs you while you are in another window' : 'Get a notification when work needs you while you are in another window'} aria-pressed={notices} onClick={toggleNotices}><Icon name={notices ? 'bell' : 'silent'} /></button><button className="icon-button" aria-label="New task" onClick={() => setDialog('task')}><Icon name="plus" /></button></div>
         <label className="project"><span className="sr">Project</span>
           <select value={project.id} onChange={(e) => (e.target.value === '+' ? setDialog('project') : e.target.value === '*' ? addSample() : e.target.value === '=' ? setDialog('settings') : e.target.value === '-' ? setDialog('remove') : choose(state.projects.find((p) => p.id === e.target.value)!))}>
-            {state.projects.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.target})</option>)}
+            {state.projects.map((p) => <option key={p.id} value={p.id}>{folderOf(p, state.projects)} ({p.target})</option>)}
             <option value="+">Open another project...</option>
             <option value="*">Add the sample project...</option>
             <option value="=">Settings for this project...</option>
@@ -152,7 +153,7 @@ function Workspace({ state }: { state: AppState }) {
           {elsewhere.length > 0 && (
             <section>
               <h2>Other projects</h2>
-              <ul>{elsewhere.map((p) => <li key={p.id}><button className="task" onClick={() => choose(p)}><Icon name="folder" /><span className="task-title">{p.name}</span><span className="task-line">{plural(needsYou(p.id), 'task')} in {p.target} {needsYou(p.id) === 1 ? 'needs' : 'need'} you</span></button></li>)}</ul>
+              <ul>{elsewhere.map((p) => <li key={p.id}><button className="task" onClick={() => choose(p)}><Icon name="folder" /><span className="task-title">{folderOf(p, state.projects)}</span><span className="task-line">{plural(needsYou(p.id), 'task')} in {p.target} {needsYou(p.id) === 1 ? 'needs' : 'need'} you</span></button></li>)}</ul>
             </section>
           )}
           {tasks.length === 0 && <p className="empty">No tasks yet. Add one and an agent starts on it right away.</p>}
@@ -208,7 +209,7 @@ function Workspace({ state }: { state: AppState }) {
         { name: 'Add the sample project', icon: 'folder', run: addSample },
         { name: `Settings for ${project.name}`, icon: 'edit', run: () => setDialog('settings') },
         { name: `Remove ${project.name} from Switchyard`, icon: 'close', run: () => setDialog('remove') },
-        ...state.projects.filter((p) => p.id !== project.id).map((p) => ({ name: `Switch to ${p.name}`, icon: 'folder' as const, run: () => choose(p) })),
+        ...state.projects.filter((p) => p.id !== project.id).map((p) => ({ name: `Switch to ${nameOf(p, state.projects)}`, icon: 'folder' as const, run: () => choose(p) })),
       ]} />}
     </div>
   );
