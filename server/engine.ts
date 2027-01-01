@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { CHECK_LIMIT, canBoard, canDo, conflictNote, isActive, isConflicted, trainOrder, FORCE, MERGE_STOPPED, ON_TRAIN, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
+import { CHECK_LIMIT, canBoard, canDo, canSetCheck, conflictNote, isActive, isConflicted, trainOrder, FORCE, MERGE_STOPPED, ON_TRAIN, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
 import type { Agent, AgentOutcome } from './agents/agent.ts';
 import { GitError, Repo, type Worktree } from './git.ts';
 import { isOurProcess, killGroup, runCheck } from './process.ts';
@@ -215,6 +215,20 @@ export class Engine {
     const { checkMinutes: _, ...project } = this.#store.project(projectId) ?? (() => { throw new UserError('Unknown project'); })();
     if (minutes !== null && !(minutes >= CHECK_LIMIT.min && minutes <= CHECK_LIMIT.max)) throw new UserError(`A check can be given from ${CHECK_LIMIT.min} to ${CHECK_LIMIT.max} minutes`);
     this.#store.saveProject(minutes === null ? project : { ...project, checkMinutes: minutes });
+  }
+
+  /** Correct the command that must succeed, which may have been mistyped or left out. Finished work is checked with it right away. */
+  setCheck(id: string, command: string): void {
+    const task = this.#store.task(id);
+    if (!task) throw new UserError('Unknown task');
+    if (!canSetCheck(task.status)) throw new UserError(`This task is ${task.status}, so its check cannot be changed now`);
+    const check = command.trim();
+    if (check === task.check) return;
+    this.#store.log({ taskId: id, kind: 'system', text: check ? `The check is now ${check}` : 'The check was taken away' });
+    if (task.status !== 'review') return void this.#store.update(id, { check });
+    // What the old command found says nothing about the new one.
+    this.#store.update(id, { check, checkResult: null, note: isConflicted(task) ? task.note : '', ...(check ? { status: 'queued', recheck: true } : {}) });
+    this.pump();
   }
 
   /** Start queued tasks, oldest first, while there is room. Safe to call at any time. */

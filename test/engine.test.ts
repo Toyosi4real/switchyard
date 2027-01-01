@@ -600,6 +600,24 @@ test('a failed check can be run again without starting the agent', async (t) => 
   assert.equal(store.task(plain.id)!.status, 'review');
 });
 
+test('the check of a task can be changed, but not while it is needed', async (t) => {
+  const { engine, store, add, until, started } = await setup(t);
+  const done = add(write('a.txt', 'x\n'));
+  await until(done.id, 'review');
+  engine.setCheck(done.id, ' test -f nowhere ');
+  await until(done.id, 'queued', 'running', 'checking');
+  assert.equal((await until(done.id, 'review')).checkResult!.ok, false);
+  engine.setCheck(done.id, '');
+  const { status, check, checkResult } = store.task(done.id)!;
+  assert.deepEqual({ status, check, checkResult }, { status: 'review', check: '', checkResult: null });
+  const busy = add(hang);
+  await started(busy.id);
+  assert.throws(() => engine.setCheck(busy.id, 'true'), /is running, so its check cannot be changed/);
+  await engine.act(busy.id, 'cancel');
+  engine.setCheck(busy.id, 'true');
+  assert.deepEqual([store.task(busy.id)!.check, store.task(busy.id)!.status], ['true', 'cancelled'], 'stopped work is not started by this');
+});
+
 test('a check that runs too long is stopped, and the limit can be changed', async (t) => {
   const { store, dataDir, agent, project, until } = await setup(t);
   const hurried = new Engine({ store, dataDir, agents: { claude: agent, demo: agent }, checkMinutes: 0.005 });

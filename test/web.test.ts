@@ -75,6 +75,23 @@ test('an approval is for the version that was seen, and is kept while looking at
   assert.deepEqual(page.errors, []);
 });
 
+test('a mistyped check is corrected on finished work, which is then checked again', options, async (t) => {
+  const s = await setup(t);
+  const task = s.add(write('a.txt', 'x\n'), { check: 'tets -f a.txt' });
+  assert.equal((await s.until(task.id, 'review')).checkResult!.ok, false);
+  const page = await openPage(t, s, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
+  await page.run(`document.getElementById('tab-check').click()`);
+  await page.click('Change the command');
+  await page.until(`document.activeElement.value === 'tets -f a.txt'`);
+  await page.run('document.activeElement.select()');
+  await page.type('test -f a.txt');
+  await page.click('Save and run');
+  await page.see('test -f a.txt passed in');
+  await page.see('Merge into main');
+  assert.equal(s.agent.prompts.length, 1, 'the agent is not paid again');
+  assert.deepEqual(page.errors, []);
+});
+
 test('the keyboard opens the search, finds a task and stops it', options, async (t) => {
   const { store, engine, add, started, until, first } = await setup(t);
   add(hang, { title: 'Something else' });

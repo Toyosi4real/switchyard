@@ -173,6 +173,9 @@ const ALLOWED: Record<Action, readonly Status[]> = {
 /** Shared by the server, which enforces it, and the interface, which hides what cannot be done. */
 export const canDo = (action: Action, status: Status): boolean => ALLOWED[action].includes(status);
 
+/** The check can be changed whenever it is not being run. */
+export const canSetCheck = (status: Status): boolean => canDo('retry', status) || status === 'queued' || status === 'review';
+
 const NEXT: Record<Status, readonly Status[]> = {
   queued: ['running', 'cancelled'],
   running: ['checking', 'review', 'failed', 'cancelled', 'interrupted'],

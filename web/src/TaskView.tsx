@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { FORCE, ON_TRAIN, canBoard, canDo, duration, isActive, isConflicted, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { FORCE, ON_TRAIN, canBoard, canDo, canSetCheck, duration, isActive, isConflicted, type Action, type Clash, type LoggedActivity, type Project, type Task } from '../../shared/types.ts';
 import { api, useLoaded } from './api.ts';
 import { Changes, type Comment } from './Changes.tsx';
 import { VERB, iconOf } from './Overview.tsx';
@@ -48,7 +48,7 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
     } catch (e) { setError((e as Error).message); }
     setBusy(null);
   };
-  const tabs = (['changes', 'activity', 'check'] as const).filter((t) => t !== 'check' || task.check || task.checkResult);
+  const tabs = (['changes', 'activity', 'check'] as const).filter((t) => t !== 'check' || task.check || task.checkResult || canSetCheck(task.status));
   // The arrow keys move between tabs, so that Tab itself goes straight on to the panel.
   const arrows = (e: KeyboardEvent): void => {
     const at = tabs.indexOf(tab);
@@ -203,9 +203,29 @@ function CheckOutput({ task, sandboxed }: { task: Task; sandboxed: boolean }) {
   const result = task.checkResult;
   return (
     <div className="check">
-      <p className={result ? (result.ok ? 'verdict good' : 'verdict bad') : 'verdict'}><strong>{result ? (result.ok ? 'Passed' : 'Failed') : 'Check'}</strong> <code>{task.check || 'The check'}</code> {result ? `${result.ok ? 'passed' : 'failed'} in ${(result.ms / 1000).toFixed(1)}s${result.where === 'merged' ? ', run on the merged result' : ''}` : task.status === 'checking' ? 'is running' : 'has not run yet'}</p>
+      {task.check || result
+        ? <p className={result ? (result.ok ? 'verdict good' : 'verdict bad') : 'verdict'}><strong>{result ? (result.ok ? 'Passed' : 'Failed') : 'Check'}</strong> <code>{task.check || 'The check'}</code> {result ? `${result.ok ? 'passed' : 'failed'} in ${(result.ms / 1000).toFixed(1)}s${result.where === 'merged' ? ', run on the merged result' : ''}` : task.status === 'checking' ? 'is running' : 'has not run yet'}</p>
+        : <p className="verdict"><strong>No check</strong> Give a command that must succeed, and it runs on this work and again on the merged result.</p>}
+      {canSetCheck(task.status) && <CheckCommand key={task.check} task={task} />}
       {result && <figure className="terminal"><figcaption>{task.check || 'check'}</figcaption><pre>{result.output || 'No output'}</pre></figure>}
       <p className="quiet">{sandboxed ? 'Checks run without network access and cannot read the rest of your home folder.' : 'Checks are not isolated on this system. They run with your own permissions.'}</p>
     </div>
+  );
+}
+
+/** A mistyped command would otherwise leave finished work with a failed check for good. */
+function CheckCommand({ task }: { task: Task }) {
+  const [open, setOpen] = useState(!task.check);
+  const [command, setCommand] = useState(task.check);
+  const [error, setError] = useState('');
+  const save = (e: FormEvent): void => { e.preventDefault(); setError(''); api.setCheck(task.id, command).then(() => setOpen(!command.trim()), (x: Error) => setError(x.message)); };
+  if (!open) return <p><button onClick={() => setOpen(true)}><Icon name="edit" />Change the command</button></p>;
+  return (
+    <form className="check-command" onSubmit={save}>
+      <label><span className="sr">Check command</span><input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="npm test" spellCheck={false} autoCapitalize="off" autoFocus={task.check !== ''} /></label>
+      <button className="primary" disabled={command.trim() === task.check}>{task.status === 'review' && command.trim() ? 'Save and run' : 'Save'}</button>
+      {task.check && <button type="button" onClick={() => { setOpen(false); setCommand(task.check); }}>Cancel</button>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </form>
   );
 }
