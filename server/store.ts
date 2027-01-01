@@ -116,6 +116,8 @@ export class Store {
       throw new Error(`A task cannot go from ${current.status} to ${patch.status}`);
     }
     const task = { ...current, ...patch };
+    // Here and not where work is committed, so that no way of changing it can leave an approval of something else behind.
+    if (task.approved !== undefined && task.approved !== task.head) delete task.approved;
     this.#append({ type: 'task', task }, { kind: 'task', id, body: task });
     return task;
   }

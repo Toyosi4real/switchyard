@@ -48,7 +48,7 @@ queued -> running -> checking -> review -> merging -> merged
 
 ### The merge train
 
-Reviewing five finished tasks and merging them one at a time means five rounds of waiting. With a train you approve the ones you are happy with, on the overview or on each task, and send them all to your branch with one button.
+Reviewing five finished tasks and merging them one at a time means five rounds of waiting. With a train you approve the ones you are happy with, on the overview or on each task, and send them all to your branch with one button. An approval is for the version you looked at. It is stored with the task, so it is still there after a reload or a restart, and it is gone once the work changes or you send it back.
 
 1. **Order.** Tasks that clash with nothing go first, oldest first. Of two that are predicted to clash, the later one waits behind the other.
 2. **Stack.** Each task is merged on top of the one before it inside Git's object store, with a merge commit of its own. A task that conflicts with the stack is set aside for now.

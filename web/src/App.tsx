@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { canBoard, isActive, isConflicted, type Action, type Clash, type Project, type Task } from '../../shared/types.ts';
+import { canBoard, isActive, isApproved, isConflicted, type Action, type Clash, type Project, type Task } from '../../shared/types.ts';
 import { api, useAppState, useLoaded, useRoute, type AppState } from './api.ts';
 import { NewTaskDialog, ProjectDialog, ProjectSettingsDialog, RemoveProjectDialog } from './Dialogs.tsx';
 import { folderOf, nameOf } from './names.ts';
@@ -103,19 +103,21 @@ function Workspace({ state }: { state: AppState }) {
   if (found) predicted.current = { project: project.id, clashes: found };
   const clashes = predicted.current?.project === project.id ? predicted.current.clashes.filter((c) => [c.a, c.b].every((id) => inReview.some((t) => t.id === id))) : null;
 
-  // Approvals for the next train of every project. Each is for the version that was looked at: once the agent has changed its work, it has to be approved again.
-  const [approved, setApproved] = useState<Record<string, string>>({});
   // Every project has a latest train of its own, so one remembered id would bring another project's panel back.
   const [dismissed, setDismissed] = useState<string[]>(() => (localStorage.getItem(DISMISSED) ?? '').split(',').filter(Boolean));
   const train = state.trains.findLast((t) => t.projectId === project.id) ?? null;
   const running = train?.status === 'running';
   const ready = tasks.filter(canBoard);
-  const boarded = running ? [] : ready.filter((t) => approved[t.id] === t.head).map((t) => t.id);
+  const boarded = running ? [] : ready.filter(isApproved).map((t) => t.id);
   /** Exactly these of this project's changes are approved. */
-  const board = (ids: string[]): void => setApproved((all) => ({ ...all, ...Object.fromEntries(tasks.map((t) => [t.id, ids.includes(t.id) ? t.head : ''])) }));
+  const board = (ids: string[]): void => {
+    // Only what differs is sent, so that two open pages do not undo each other's approvals.
+    const heads = Object.fromEntries(ready.filter((t) => ids.includes(t.id) !== boarded.includes(t.id)).map((t) => [t.id, ids.includes(t.id) ? t.head : '']));
+    api.setApprovals(heads).then(() => setError(''), (e: Error) => setError(e.message));
+  };
   const dismiss = () => { if (train) { const next = [...dismissed.filter((id) => id !== train.id), train.id].slice(-50); localStorage.setItem(DISMISSED, next.join()); setDismissed(next); } };
   const showTrain = () => { setTaskId(null); setTimeout(() => document.getElementById('train')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); };
-  const startTrain = () => { showTrain(); api.startTrain(project.id, boarded).then(() => { board([]); setError(''); }, (e: Error) => setError(e.message)); };
+  const startTrain = () => { showTrain(); api.startTrain(project.id, boarded).then(() => setError(''), (e: Error) => setError(e.message)); };
 
   const needsYou = (id: string): number => state.tasks.filter((t) => t.projectId === id && GROUPS[0]!.has.includes(t.status)).length;
   const elsewhere = state.projects.filter((p) => p.id !== project.id && needsYou(p.id) > 0);
@@ -200,7 +202,7 @@ function Workspace({ state }: { state: AppState }) {
       </aside>
 
       {selected
-        ? <TaskView key={selected.id} task={selected} project={project} tasks={tasks} live={state.live} dropped={state.dropped} clashes={(clashes ?? []).filter((c) => c.a === selected.id || c.b === selected.id)} sandboxed={state.sandboxed} boarded={running ? null : boarded.includes(selected.id)} onBoard={(on) => board(on ? [...boarded, selected.id] : boarded.filter((id) => id !== selected.id))} onBack={() => setTaskId(null)} onSelect={setTaskId} onCopy={() => { setCopy(selected); setDialog('task'); }} />
+        ? <TaskView key={selected.id} task={selected} project={project} tasks={tasks} live={state.live} dropped={state.dropped} clashes={(clashes ?? []).filter((c) => c.a === selected.id || c.b === selected.id)} sandboxed={state.sandboxed} boarded={running ? null : boarded.includes(selected.id)} onBoard={(on) => api.setApprovals({ [selected.id]: on ? selected.head : '' })} onBack={() => setTaskId(null)} onSelect={setTaskId} onCopy={() => { setCopy(selected); setDialog('task'); }} />
         : <Overview project={project} tasks={tasks} live={state.live} clashes={clashes ?? []} train={train && !dismissed.includes(train.id) ? train : null} boarded={boarded} onBoard={board} onDismiss={dismiss} onContinue={(some) => void each(some, 'retry')} onSelect={setTaskId} onNew={() => setDialog('task')} />}
 
       {dialog === 'task' && <NewTaskDialog project={project} claude={state.claudeVersion !== null} previous={tasks.filter((t) => t.agent === 'claude').at(-1)} copy={copy} onClose={() => { setDialog(null); setCopy(null); }} onAdded={(t) => { setDialog(null); setCopy(null); setTaskId(t.id); }} />}

@@ -40,6 +40,8 @@ export interface Task {
   followUp: string;
   /** The person asked for the check alone to be run again. The agent is not started. */
   recheck?: boolean;
+  /** The version, by its `head`, that the person approved for the next merge train. Dropped as soon as the work changes. */
+  approved?: string;
   /** Files that held conflict markers when the agent was asked to resolve them. */
   resolving: string[];
   pid: number | null;
@@ -155,6 +157,9 @@ export const MERGE_STOPPED = 'You stopped the merge.';
 /** A task can join a train when it is waiting for review, its own check did not fail and it is not known to conflict. */
 export const canBoard = (task: Pick<Task, 'status' | 'checkResult' | 'head' | 'note'>): boolean =>
   task.status === 'review' && task.head !== '' && task.checkResult?.ok !== false && !isConflicted(task);
+
+/** Approved for the next train, and still able to join it exactly as it was approved. */
+export const isApproved = (task: Pick<Task, 'status' | 'checkResult' | 'head' | 'note' | 'approved'>): boolean => canBoard(task) && task.approved === task.head;
 
 export interface NewTask { projectId: string; title: string; prompt: string; agent: AgentKind; model: string; check: string; budgetUsd: number }
 

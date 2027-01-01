@@ -71,6 +71,12 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
       case 'POST projects/:id/settings': { const { checkMinutes } = await readJson(req); engine.setCheckMinutes(id!, checkMinutes === null ? null : Number(checkMinutes)); return {}; }
       case 'POST sample': return await engine.addSample();
       case 'POST settings': { engine.setParallel(Number((await readJson(req)).maxParallel)); return {}; }
+      case 'POST approvals': {
+        const { heads } = await readJson(req);
+        if (typeof heads !== 'object' || heads === null || Array.isArray(heads) || Object.values(heads).some((h) => typeof h !== 'string')) throw new UserError('Invalid request');
+        engine.setApprovals(heads as Record<string, string>);
+        return {};
+      }
       case 'POST trains': {
         const b = await readJson(req);
         return await engine.startTrain(text(b.projectId), Array.isArray(b.taskIds) ? b.taskIds.map(text) : []);

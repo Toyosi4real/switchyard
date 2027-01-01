@@ -8,7 +8,7 @@ import { VERB, iconOf } from './Overview.tsx';
 import { Delta, Icon, SEND_KEYS, Signal, clock, lookOf, money, plural, sendWithEnter, stateOf, useNow } from './parts.tsx';
 
 type Tab = 'changes' | 'activity' | 'check';
-interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; dropped: number; clashes: Clash[]; sandboxed: boolean; /** Whether this is approved for the next train. Null while one is running. */ boarded: boolean | null; onBoard(on: boolean): void; onBack(): void; onSelect(id: string): void; onCopy(): void }
+interface Props { task: Task; project: Project; tasks: Task[]; live: LoggedActivity[]; dropped: number; clashes: Clash[]; sandboxed: boolean; /** Whether this is approved for the next train. Null while one is running. */ boarded: boolean | null; onBoard(on: boolean): Promise<unknown>; onBack(): void; onSelect(id: string): void; onCopy(): void }
 
 /** Sent together with the output of the check, which the server adds to whatever is asked of an agent whose check failed. */
 const FIX_CHECK = 'Make the check pass. Change a test only if the test itself is wrong.';
@@ -99,7 +99,7 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
         )}
         <div className="row actions">
           {canDo('approve', task.status) && !conflicted && !checkFailed && <button className="primary" disabled={busy !== null} onClick={() => act('approve')}><Icon name="merge" />{busy === 'approve' ? 'Merging...' : `Merge into ${project.target}`}</button>}
-          {canBoard(task) && !conflicted && boarded !== null && <button aria-pressed={boarded} disabled={busy !== null} onClick={() => onBoard(!boarded)}>{boarded && <Icon name="done" />}{boarded ? 'Approved for the train' : 'Approve for the train'}</button>}
+          {canBoard(task) && !conflicted && boarded !== null && <button aria-pressed={boarded} disabled={busy !== null} onClick={() => onBoard(!boarded).then(() => setError(''), (e: Error) => setError(e.message))}>{boarded && <Icon name="done" />}{boarded ? 'Approved for the train' : 'Approve for the train'}</button>}
           {canDo('resolve', task.status) && outgrown && <button className="primary" disabled={busy !== null} onClick={() => act('resolve')}>Bring in {project.target} and ask the agent to fix it</button>}
           {canDo('revise', task.status) && task.status === 'review' && checkFailed && !outgrown && !conflicted && confirming === null && <button className="primary" disabled={busy !== null} onClick={() => act('revise', [FIX_CHECK, feedback].filter(Boolean).join('\n\n'))}>Ask the agent to fix it</button>}
           {canDo('recheck', task.status) && checkFailed && !outgrown && confirming === null && <button disabled={busy !== null} onClick={() => act('recheck')}>Run the check again</button>}

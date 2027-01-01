@@ -6,8 +6,9 @@ import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Engine } from '../server/engine.ts';
 import { createServer } from '../server/http.ts';
+import { Store } from '../server/store.ts';
 import { findBreaker } from '../server/train.ts';
-import { trainOrder, type Snapshot, type Train } from '../shared/types.ts';
+import { isApproved, trainOrder, type Snapshot, type Train } from '../shared/types.ts';
 import { git, setup, write } from './helpers.ts';
 
 const read = (dir: string, file: string): Promise<string> => fs.readFile(path.join(dir, file), 'utf8');
@@ -311,6 +312,45 @@ test('a train and a single merge in the same project take turns', async (t) => {
   assert.equal(await exists(path.join(repo, 'y.txt')), false);
 });
 
+test('an approval is stored with the version it is for, and dropped when that changes', async (t) => {
+  const { dataDir, store, engine, project, add, until } = await setup(t);
+  const task = add(async (c) => { await write('a.txt', c.prompt.includes('nothing') ? 'one\n' : c.resume ? 'two\n' : 'one\n')(c); });
+  const other = add(write('b.txt', 'x\n'));
+  const failing = add(write('c.txt', 'x\n'), { check: 'false' });
+  const seen = await until(task.id, 'review');
+  const { head } = await until(other.id, 'review');
+  const bad = await until(failing.id, 'review');
+  const approved = (): (string | undefined)[] => [task, other].map(({ id }) => store.task(id)!.approved);
+  assert.throws(() => engine.setApprovals({ [other.id]: head, [failing.id]: bad.head }), /not ready for the merge train/);
+  assert.throws(() => engine.setApprovals({ [other.id]: head, nobody: 'x' }), /Unknown task/);
+  assert.deepEqual(approved(), [undefined, undefined], 'all or none');
+  engine.setApprovals({ [task.id]: seen.head, [other.id]: head });
+  const reopened = new Store(path.join(dataDir, 'db.sqlite'));
+  assert.ok(isApproved(reopened.task(task.id)!), 'it outlives Switchyard itself');
+  reopened.close();
+
+  // Sent back, it is no longer approved, even if the agent then changes nothing.
+  await engine.act(task.id, 'revise', 'change nothing');
+  assert.equal((await until(task.id, 'review')).head, seen.head);
+  assert.deepEqual(approved(), [undefined, head]);
+  engine.setApprovals({ [task.id]: seen.head });
+  // Whatever it is that changes the work.
+  store.update(task.id, { head });
+  assert.equal(store.task(task.id)!.approved, undefined);
+  store.update(task.id, { head: seen.head });
+  await engine.act(task.id, 'revise', 'again');
+  const now = await until(task.id, 'review');
+  assert.notEqual(now.head, seen.head);
+  assert.throws(() => engine.setApprovals({ [task.id]: seen.head }), /has changed since you looked at it/);
+  assert.ok(!isApproved(now));
+
+  engine.setApprovals({ [task.id]: now.head, [other.id]: '' });
+  assert.deepEqual(approved(), [now.head, undefined]);
+  await engine.startTrain(project.id, [task.id]);
+  assert.deepEqual(approved(), [undefined, undefined], 'the train uses it up');
+  await engine.idle(project.id);
+});
+
 test('trains are started, followed and stopped over the API', async (t) => {
   const { root, store, engine, project, add, until } = await setup(t);
   const server = createServer({ store, engine, staticDir: path.join(root, 'dist'), claudeVersion: null });
@@ -321,6 +361,11 @@ test('trains are started, followed and stopped over the API', async (t) => {
   const [a, b] = [add(write('a.txt', 'changed\n'), { check: SLOW }), add(write('b.txt', 'changed\n'), { check: SLOW })];
   await until(a.id, 'review');
   await until(b.id, 'review');
+  for (const heads of [null, ['x'], { [a.id]: 1 }]) assert.equal((await post('/api/approvals', { heads })).status, 400);
+  const { head } = store.task(a.id)!;
+  assert.equal((await post('/api/approvals', { heads: { [a.id]: 'older' } })).status, 400);
+  assert.equal((await post('/api/approvals', { heads: { [a.id]: head } })).status, 200);
+  assert.equal((await (await fetch(`${base}/api/state`)).json() as Snapshot).tasks.find((x) => x.id === a.id)!.approved, head);
   const empty = await post('/api/trains', { projectId: project.id, taskIds: 'all' });
   assert.equal(empty.status, 400);
   assert.match((await empty.json() as { error: string }).error, /at least one/);

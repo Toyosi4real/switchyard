@@ -22,6 +22,8 @@ export const api = {
   activity: (id: string, last?: number) => request<LoggedActivity[]>(`/api/tasks/${id}/activity${last ? `?last=${last}` : ''}`),
   output: (id: string) => request<{ output: string | null }>(`/api/tasks/${id}/output`),
   diff: (id: string) => request<FileDiff[]>(`/api/tasks/${id}/diff`),
+  /** Approves each task in the version given, or takes the approval back where that is empty. */
+  setApprovals: (heads: Record<string, string>) => request('/api/approvals', { heads }),
   startTrain: (projectId: string, taskIds: string[]) => request<Train>('/api/trains', { projectId, taskIds }),
   stopTrain: (id: string) => request(`/api/trains/${id}/stop`, {}),
   clashes: (projectId: string) => request<Clash[]>(`/api/projects/${projectId}/clashes`),

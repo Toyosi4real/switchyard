@@ -395,7 +395,7 @@ export class Engine {
       case 'revise':
         if (!message.trim()) throw new UserError('Say what should change');
         // What an agent was to be told when it was stopped may never have reached it, and a conflict it was asked to resolve is still there.
-        this.#store.update(id, { status: 'queued', note: '', recheck: false, followUp: [task.status === 'review' ? '' : task.followUp, message.trim(), failing(task, 'branch')].filter(Boolean).join('\n\n') });
+        this.#store.update(id, { status: 'queued', note: '', recheck: false, approved: undefined, followUp: [task.status === 'review' ? '' : task.followUp, message.trim(), failing(task, 'branch')].filter(Boolean).join('\n\n') });
         return this.pump();
       case 'recheck':
         // For a check that failed for no fault of the change: a test that sometimes fails, or a tool that was missing.
@@ -424,7 +424,7 @@ export class Engine {
     const files = await tree.startMerge(await repo.resolve(`refs/heads/${project.target}`));
     const broken = failing(task, 'merged');
     this.#store.update(task.id, {
-      status: 'queued', note: '', resolving: files,
+      status: 'queued', note: '', approved: undefined, resolving: files,
       followUp: files.length > 0
         ? `Other work was merged into ${project.target} and it conflicts with yours. These files now contain conflict markers: ${files.join(', ')}. Combine both sides so that both changes keep working, and remove every marker.`
         : `Other work was merged into ${project.target} and has been added to your copy without conflicts. Check that your change still fits, and fix it if it does not.${broken && `\n\n${broken}`}`,
@@ -480,6 +480,21 @@ export class Engine {
   }
 
   /**
+   * Keep or take back approvals for the next train. Each names the version the person looked at, and an
+   * empty one takes the approval back. Either all of them are kept or, if one cannot be, none.
+   */
+  setApprovals(heads: Record<string, string>): void {
+    const changes = Object.entries(heads).map(([id, head]) => {
+      const task = this.#store.task(id);
+      if (!task) throw new UserError('Unknown task');
+      if (head !== '' && task.head !== head) throw new UserError(`"${task.title}" has changed since you looked at it. Look at it again, then approve it.`);
+      if (head !== '' && !canBoard(task)) throw new UserError(`"${task.title}" is not ready for the merge train, so it cannot be approved now`);
+      return { id, head, same: (task.approved ?? '') === head };
+    });
+    for (const { id, head, same } of changes) if (!same) this.#store.update(id, { approved: head || undefined });
+  }
+
+  /**
    * Merge several approved tasks in one go. They are checked together before the branch moves,
    * and a task that breaks the combination is left in review while the others carry on.
    */
@@ -515,7 +530,7 @@ export class Engine {
     };
     this.#store.saveTrain(train);
     for (const task of tasks) {
-      this.#store.update(task.id, { status: 'merging', note: ON_TRAIN });
+      this.#store.update(task.id, { status: 'merging', note: ON_TRAIN, approved: undefined });
       this.#store.log({ taskId: task.id, kind: 'system', text: `Joined a merge train of ${tasks.length}` });
     }
     const stop = new AbortController();

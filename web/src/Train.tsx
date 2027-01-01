@@ -55,7 +55,7 @@ export function TrainPanel({ project, tasks, clashes, train, boarded, onBoard, o
         <div className="row">
           {mode === 'idle' && <button onClick={() => onBoard(ready.map((t) => t.id))}>Approve all {ready.length}</button>}
           {mode === 'boarding' && <button onClick={() => onBoard([])}>Clear</button>}
-          {mode === 'boarding' && <button className="primary" disabled={busy} onClick={() => run(() => api.startTrain(project.id, boarded).then(() => onBoard([])))}><Icon name="merge" />{busy ? 'Starting...' : `Send ${plural(cars.length, 'change')} to ${project.target}`}</button>}
+          {mode === 'boarding' && <button className="primary" disabled={busy} onClick={() => run(() => api.startTrain(project.id, boarded))}><Icon name="merge" />{busy ? 'Starting...' : `Send ${plural(cars.length, 'change')} to ${project.target}`}</button>}
           {live && <button disabled={busy} onClick={() => run(() => api.stopTrain(train!.id))}><Icon name="stop" />Stop the train</button>}
           {mode === 'ended' && again.length > 0 && <button onClick={() => onBoard(again)}>Approve {again.length === 1 ? 'it' : `those ${again.length}`} again</button>}
           {mode === 'ended' && <button onClick={onDismiss}>Dismiss</button>}

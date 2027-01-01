@@ -77,11 +77,23 @@ test('an approval is for the version that was seen, and is kept while looking at
   await page.click('Approve for the train');
   await page.run(`location.hash = '#/${at(s.project.id)}'`);
   await page.see('2 changes approved');
+  const reload = async (): Promise<void> => { await page.run('window.old = true'); await page.send('Page.reload'); await page.until(`!window.old && document.querySelector('h1')`); };
+  await reload();
+  await page.see('2 changes approved');
   await s.engine.act(changing.id, 'revise', 'again');
   await page.see('1 change approved');
   await s.until(changing.id, 'review');
   await page.see('2 changes ready for you');
   await page.see('1 change approved');
+  await reload();
+  await page.see('1 change approved');
+  await page.run(`location.hash = '#/${at(s.project.id)}/${at(steady.id)}'`);
+  await page.click('Approved for the train');
+  await page.until(`document.querySelector('.actions [aria-pressed=false]')`);
+  await reload();
+  await page.until(`document.querySelector('.actions [aria-pressed=false]')`);
+  await page.run(`location.hash = '#/${at(other.id)}/${at(release.id)}'`);
+  await page.see('Approved for the train');
   assert.deepEqual(page.errors, []);
 });
 
