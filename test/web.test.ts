@@ -36,6 +36,12 @@ test('a change is reviewed with a comment on a line, sent back and then merged',
   await page.until(`document.activeElement.ariaLabel === 'Comment'`);
   await page.type('Use a digit');
   await page.press('Enter', 'Meta');
+  await page.click('Edit');
+  await page.until(`document.activeElement.value === 'Use a digit'`);
+  await page.run('document.activeElement.select()');
+  await page.type('Use one digit');
+  await page.click('Save comment');
+  await page.until(`document.activeElement.ariaLabel === 'Comment on line 2'`);
   await page.click('Comment on removed line 2');
   await page.until(`document.activeElement.ariaLabel === 'Comment' && document.activeElement.value === ''`);
   await page.type('This was fine');
@@ -44,7 +50,7 @@ test('a change is reviewed with a comment on a line, sent back and then merged',
   await until(task.id, 'queued', 'running', 'review');
   await page.until(`!document.body.innerText.includes('TWO') && document.body.innerText.includes('+1')`);
   assert.notEqual((await until(task.id, 'review')).head, before.head);
-  assert.equal(agent.prompts.at(-1)!.prompt, 'a.txt:2 (TWO)\nUse a digit\n\na.txt:2 before your change, a line you removed (two)\nThis was fine');
+  assert.equal(agent.prompts.at(-1)!.prompt, 'a.txt:2 (TWO)\nUse one digit\n\na.txt:2 before your change, a line you removed (two)\nThis was fine');
   await page.click('Merge into main');
   await until(task.id, 'merged');
   assert.equal(await fs.readFile(path.join(repo, 'a.txt'), 'utf8'), 'one\n2\nthree\n');

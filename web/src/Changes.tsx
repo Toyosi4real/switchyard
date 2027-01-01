@@ -34,15 +34,19 @@ export function Changes({ task, step, comments, onComments }: { task: Task; /** 
 function File({ id, file, comments, onComments }: { id: string; file: FileDiff; comments: Comment[]; onComments: ((c: Comment[]) => void) | null }) {
   const [writing, setWriting] = useState<string | null>(null);
   const [text, setText] = useState('');
+  /** The comment that is being changed, if it is not a new one. */
+  const [editing, setEditing] = useState<Comment | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const keyOf = (l: DiffLine): string => (l.newLine !== null ? `new:${l.newLine}` : `old:${l.oldLine}`);
   const save = (l: DiffLine) => {
-    if (text.trim()) onComments?.([...comments, { file: file.path, line: (l.newLine ?? l.oldLine)!, side: l.newLine !== null ? 'new' : 'old', quote: l.text, text: text.trim() }]);
+    if (text.trim() && editing) onComments?.(comments.map((c) => (c === editing ? { ...c, text: text.trim() } : c)));
+    else if (text.trim()) onComments?.([...comments, { file: file.path, line: (l.newLine ?? l.oldLine)!, side: l.newLine !== null ? 'new' : 'old', quote: l.text, text: text.trim() }]);
     close();
   };
   // Back to the line it was opened from, or someone using the keyboard would start again from the top of the page.
   const close = () => {
     setWriting(null);
+    setEditing(null);
     setText('');
     opener.current?.focus();
   };
@@ -63,16 +67,16 @@ function File({ id, file, comments, onComments }: { id: string; file: FileDiff; 
                 <div key={key}>
                   <div className={`line ${l.kind}`}>
                     {onComments
-                      ? <button className="num" aria-label={`Comment on ${l.newLine === null ? 'removed ' : ''}line ${l.newLine ?? l.oldLine}`} onClick={(e) => { opener.current = e.currentTarget; setWriting(key); setText(''); }}>{l.newLine ?? l.oldLine}</button>
+                      ? <button className="num" data-line={key} aria-label={`Comment on ${l.newLine === null ? 'removed ' : ''}line ${l.newLine ?? l.oldLine}`} onClick={(e) => { opener.current = e.currentTarget; setWriting(key); setEditing(null); setText(''); }}>{l.newLine ?? l.oldLine}</button>
                       : <span className="num">{l.newLine ?? l.oldLine}</span>}
                     <span className="sign" aria-hidden="true">{{ add: '+', del: '−', same: ' ' }[l.kind]}</span>
                     <Code text={l.text} path={file.path} />{l.unended && file.mode !== 'symbolic link' && <span className="unended">No line break at the end</span>}
                   </div>
-                  {mine.map((c, n) => <p key={n} className="comment">{c.text} <button className="link" onClick={() => onComments?.(comments.filter((x) => x !== c))}>Remove</button></p>)}
+                  {mine.map((c, n) => c !== editing && <p key={n} className="comment">{c.text} <button className="link" onClick={(e) => { opener.current = e.currentTarget.closest('.hunk')!.querySelector(`[data-line="${key}"]`); setWriting(key); setEditing(c); setText(c.text); }}>Edit</button> <button className="link" onClick={() => onComments?.(comments.filter((x) => x !== c))}>Remove</button></p>)}
                   {writing === key && (
-                    <form className="comment" onSubmit={(e) => { e.preventDefault(); save(l); }}>
-                      <textarea aria-label="Comment" rows={2} autoFocus value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save(l); }} />
-                      <div className="row"><button className="primary" disabled={!text.trim()}>Add comment</button><button type="button" onClick={close}>Cancel</button></div>
+                    <form key={editing ? comments.indexOf(editing) : 'new'} className="comment" onSubmit={(e) => { e.preventDefault(); save(l); }}>
+                      <textarea aria-label="Comment" rows={2} autoFocus onFocus={(e) => e.target.setSelectionRange(text.length, text.length)} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save(l); }} />
+                      <div className="row"><button className="primary" disabled={!text.trim()}>{editing ? 'Save comment' : 'Add comment'}</button><button type="button" onClick={close}>Cancel</button></div>
                     </form>
                   )}
                 </div>
