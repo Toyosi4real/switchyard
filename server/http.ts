@@ -80,7 +80,10 @@ export function createServer({ store, engine, staticDir, claudeVersion }: Server
       }
     }
     if (req.method === 'POST' && kind === 'tasks' && id && verb && ACTIONS.includes(verb)) {
-      await engine.act(id, verb as Action, text((await readJson(req)).message));
+      const done = engine.act(id, verb as Action, text((await readJson(req)).message));
+      // A merge waits for its turn and then for its check, and how it ends is told on the task. A browser allows a page six
+      // requests at a time, so a few merges that were waited for here would leave it unable to ask for anything else.
+      await (verb === 'approve' ? Promise.race([done, Promise.resolve()]) : done);
       return {};
     }
     res.statusCode = 404;

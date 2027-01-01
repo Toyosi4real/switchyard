@@ -256,6 +256,28 @@ test('serves the API and nothing outside its folder', async (t) => {
   assert.match(first, /^id: 1\ndata: \{"type":"project"/);
 });
 
+test('a request to merge is answered once the merge is under way, not when it is over', async (t) => {
+  const { root, repo, store, engine, add, until } = await setup(t);
+  // The check ends at once in the copy of the task, and waits for a signal in the merged result.
+  const go = path.join(root, 'go');
+  const task = add(write('b.txt', 'agent\n'), { check: `[ ! -f later.txt ] || while [ ! -f '${go}' ]; do sleep 0.05; done` });
+  await until(task.id, 'review');
+  await fs.writeFile(path.join(repo, 'later.txt'), '');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'later');
+  const server = createServer({ store, engine, staticDir: root, claudeVersion: null });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const approve = () => fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/tasks/${task.id}/approve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal((await approve()).status, 200);
+  assert.equal(store.task(task.id)!.status, 'merging');
+  const again = await approve();
+  assert.equal(again.status, 400, 'a refusal is still heard');
+  assert.match((await again.json() as { error: string }).error, /This task is merging/);
+  await fs.writeFile(go, '');
+  await until(task.id, 'merged');
+});
+
 test('a page that was following a different database is told to load everything again', async (t) => {
   const { root, store, engine, add } = await setup(t);
   const server = createServer({ store, engine, staticDir: path.join(root, 'dist'), claudeVersion: null });
