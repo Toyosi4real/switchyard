@@ -3,7 +3,13 @@ import { isConflicted, type Status, type Task } from '../../shared/types.ts';
 
 export const money = (usd: number): string => (usd === 0 ? '$0' : usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`);
 export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
-export const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+/** When a step was taken: the time for today's, and the day as well for what is older. */
+export const clock = (at: number): string => {
+  const then = new Date(at);
+  return then.toDateString() === new Date().toDateString()
+    ? then.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    : then.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
 
 /** The time now, kept current once a second while `ticking`. */
 export function useNow(ticking: boolean): number {

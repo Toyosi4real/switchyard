@@ -403,6 +403,22 @@ test('a model that is no longer offered does not stop the next task', options, a
   assert.deepEqual(page.errors, []);
 });
 
+test('steps from another day say which day it was', options, async (t) => {
+  const s = await setup(t);
+  const task = s.add(write('a.txt', 'x\n'));
+  await s.until(task.id, 'review');
+  const page = await openPage(t, s, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
+  await page.click('Activity');
+  const time = `document.querySelector('.log time')?.textContent ?? ''`;
+  await page.until(`/^\\d+:\\d+:\\d+/.test(${time})`);
+  // Two days on, as far as the page can tell.
+  await page.run(`{ const Then = Date; window.Date = class extends Then { constructor(...a) { super(...(a.length ? a : [Then.now() + 2 * 86400000])); } }; } null`);
+  await page.click('Changes');
+  await page.click('Activity');
+  await page.until(`/^[A-Z][a-z]+ \\d+.*\\d+:\\d+/.test(${time})`);
+  assert.deepEqual(page.errors, []);
+});
+
 test('coming back to the page after committing elsewhere shows what no longer fits', options, async (t) => {
   const s = await setup(t);
   const task = s.add(write('a.txt', 'theirs\n'));
