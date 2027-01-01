@@ -327,6 +327,15 @@ test('closing the terminal stops the agents too', { timeout: 120_000 }, async (t
   assert.throws(() => process.kill(agent, 0), /ESRCH/);
 });
 
+test('settings that are present but empty mean the usual values', { timeout: 120_000 }, async (t) => {
+  const { root } = await setup(t);
+  // With another home folder, so that the usual place is not the one of the person running the tests.
+  const { child, said } = await startProgram(t, { HOME: root, SWITCHYARD_HOME: '', PORT: ' ', SWITCHYARD_CHECK_MINUTES: '' });
+  assert.match(said, /running at http:\/\/localhost:4317|Port 4317 is in use/);
+  assert.ok((await fs.stat(path.join(root, '.switchyard', 'worktrees'))).isDirectory());
+  child.kill('SIGKILL');
+});
+
 test('a second copy cannot take over a data folder that is in use', { timeout: 120_000 }, async (t) => {
   const { root } = await setup(t);
   const home = path.join(root, 'home');

@@ -37,8 +37,10 @@ if (argument !== undefined) {
   console.error(`Switchyard takes no arguments, so "${argument}" was not understood.\n\n${HELP}`);
   process.exit(1);
 }
-const dataDir = path.resolve(process.env.SWITCHYARD_HOME ?? path.join(os.homedir(), '.switchyard'));
-const port = Number(process.env.PORT ?? 4317);
+// A setting that is there but empty, as scripts often leave them, means the usual value and not the current folder or port 0.
+const setting = (name: string): string | undefined => process.env[name]?.trim() || undefined;
+const dataDir = path.resolve(setting('SWITCHYARD_HOME') ?? path.join(os.homedir(), '.switchyard'));
+const port = Number(setting('PORT') ?? 4317);
 if (!Number.isInteger(port) || port < 1 || port > 65_535) {
   console.error(`PORT must be a whole number from 1 to 65535, not "${process.env.PORT}".`);
   process.exit(1);
