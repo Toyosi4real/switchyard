@@ -42,7 +42,7 @@ queued -> running -> checking -> review -> merging -> merged
 
 1. **Isolation.** A task gets a Git worktree on its own branch, cut from the tip of your branch.
 2. **Agent.** Claude Code runs there with file tools only: no shell, no web, none of your personal settings.
-3. **Check.** Your command, such as `npm test`, runs in a macOS sandbox with no network and no access to your home folder. It can write only to the task's copy. Your installed `node_modules` are lent to it read-only. It finds the Node that runs Switchyard, tools installed with Homebrew and the system's own, and nothing else from your `PATH`. If you stop a check, or a restart cuts it short, continuing runs only the check again: the agent is not paid a second time for work it had finished. For the same reason a failed check has a **Run the check again** button, for the test that only fails now and then, and a command that was mistyped or left out can be corrected under **Check** on the task.
+3. **Check.** Your command, such as `npm test`, runs in a macOS sandbox with no network and no access to your home folder. It can write only to the task's copy. Your installed `node_modules` are lent to it read-only. It finds the Node that runs Switchyard, tools installed with Homebrew and the system's own, and nothing else from your `PATH`. If you stop a check, or a restart cuts it short, continuing runs only the check again: the agent is not paid a second time for work it had finished. When a check fails, **Ask the agent to fix it** sends the work back together with the output. A failed check also has a **Run the check again** button, for the test that only fails now and then, and a command that was mistyped or left out can be corrected under **Check** on the task.
 4. **Merge.** Git builds the merged commit without touching any files. The check runs on that commit in a temporary copy. Only then does your branch move, and only if it has not moved meanwhile. Merges in one project happen one at a time, and each can be stopped until your branch moves.
 5. **Conflict.** Your branch is merged into the task's copy, and the agent is asked to combine both sides. Leftover conflict markers are caught.
 
@@ -75,7 +75,7 @@ An agent's output is treated as untrusted.
 ## Limits
 
 - Checks are only sandboxed on macOS. Elsewhere they run with your permissions, and the app says so. Linux is untested.
-- Agents cannot run commands, so they learn about a failing check only when you send it back to them.
+- Agents cannot run commands, so they learn about a failing check only when you send the work back to them. The end of its output goes along with whatever you ask for.
 - The check cannot use the network, so tests that need it will fail.
 - A check is stopped after five minutes and counted as failed. Each project can have a limit of its own, under **Settings for this project** in the project menu, and `SWITCHYARD_CHECK_MINUTES` changes the usual one.
 - An agent is confined by Claude Code's own restricted mode, not by the sandbox used for checks.

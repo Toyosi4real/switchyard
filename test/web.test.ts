@@ -168,6 +168,18 @@ test('a question before something final is asked and answered from the keyboard'
   assert.deepEqual(page.errors, []);
 });
 
+test('an agent is shown why its check failed and asked to fix it, with one button', options, async (t) => {
+  const s = await setup(t);
+  const task = s.add(async (c) => { await write('a.txt', c.resume ? 'right\n' : 'wrong\n')(c); }, { check: 'echo "a.txt is $(cat a.txt)"; grep -q right a.txt' });
+  await s.until(task.id, 'review');
+  const page = await openPage(t, s, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
+  await page.click('Ask the agent to fix it');
+  await page.see('Merge into main');
+  assert.equal(s.agent.prompts[1]!.prompt, `Make the check pass. Change a test only if the test itself is wrong.\n\nThe check \`${task.check}\` fails on your work as it is now. Its output ended:\na.txt is wrong`);
+  assert.equal(s.store.task(task.id)!.checkResult!.ok, true);
+  assert.deepEqual(page.errors, []);
+});
+
 test('the keyboard opens the search, finds a task and stops it', options, async (t) => {
   const { store, engine, add, started, until, first } = await setup(t);
   add(hang, { title: 'Something else' });

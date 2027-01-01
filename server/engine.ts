@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { CHECK_LIMIT, canBoard, canDo, canSetCheck, conflictNote, isActive, isConflicted, trainOrder, FORCE, MERGE_STOPPED, ON_TRAIN, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
+import { CHECK_LIMIT, canBoard, canDo, canSetCheck, conflictNote, isActive, isConflicted, trainOrder, FORCE, MERGE_STOPPED, ON_TRAIN, type Action, type AgentKind, type CheckResult, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
 import type { Agent, AgentOutcome } from './agents/agent.ts';
 import { GitError, Repo, type Worktree } from './git.ts';
 import { isOurProcess, killGroup, runCheck } from './process.ts';
@@ -24,6 +24,12 @@ export function checkMinutes(value: string | undefined): number {
   const minutes = Number(value);
   if (!(minutes >= CHECK_LIMIT.min && minutes <= CHECK_LIMIT.max)) throw new UserError(`SWITCHYARD_CHECK_MINUTES must be a number from ${CHECK_LIMIT.min} to ${CHECK_LIMIT.max}, not "${value}".`);
   return minutes;
+}
+
+/** An agent cannot run the check itself, so it is shown how it failed. Empty if it did not fail there. */
+function failing({ check, checkResult: result }: Task, where: CheckResult['where']): string {
+  if (result?.ok !== false || result.where !== where) return '';
+  return `The check${check ? ` \`${check}\`` : ''} ${where === 'branch' ? 'fails on your work as it is now' : 'failed once your change was combined with that work'}. Its output ended:\n${result.output.slice(-3000)}`;
 }
 const MARKER = /^(<{7}|>{7}) /m;
 
@@ -379,7 +385,7 @@ export class Engine {
       case 'revise':
         if (!message.trim()) throw new UserError('Say what should change');
         // What an agent was to be told when it was stopped may never have reached it, and a conflict it was asked to resolve is still there.
-        this.#store.update(id, { status: 'queued', note: '', recheck: false, followUp: [task.status === 'review' ? '' : task.followUp, message.trim()].filter(Boolean).join('\n\n') });
+        this.#store.update(id, { status: 'queued', note: '', recheck: false, followUp: [task.status === 'review' ? '' : task.followUp, message.trim(), failing(task, 'branch')].filter(Boolean).join('\n\n') });
         return this.pump();
       case 'recheck':
         // For a check that failed for no fault of the change: a test that sometimes fails, or a tool that was missing.
@@ -406,13 +412,12 @@ export class Engine {
     const { project, repo } = await this.#open(task);
     const tree: Worktree = await repo.worktree(task.worktree);
     const files = await tree.startMerge(await repo.resolve(`refs/heads/${project.target}`));
-    // An agent cannot run the check itself, so it is shown how the combination failed.
-    const broken = task.checkResult?.ok === false && task.checkResult.where === 'merged' ? `\n\nThe check failed once your change was combined with that work. Its output ended:\n${task.checkResult.output.slice(-1500)}` : '';
+    const broken = failing(task, 'merged');
     this.#store.update(task.id, {
       status: 'queued', note: '', resolving: files,
       followUp: files.length > 0
         ? `Other work was merged into ${project.target} and it conflicts with yours. These files now contain conflict markers: ${files.join(', ')}. Combine both sides so that both changes keep working, and remove every marker.`
-        : `Other work was merged into ${project.target} and has been added to your copy without conflicts. Check that your change still fits, and fix it if it does not.${broken}`,
+        : `Other work was merged into ${project.target} and has been added to your copy without conflicts. Check that your change still fits, and fix it if it does not.${broken && `\n\n${broken}`}`,
     });
     this.pump();
   }
