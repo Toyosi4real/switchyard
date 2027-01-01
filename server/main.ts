@@ -55,15 +55,22 @@ if (problem) {
   console.error(problem);
   process.exit(1);
 }
-fs.mkdirSync(path.join(dataDir, 'worktrees'), { recursive: true, mode: 0o700 });
+/** The data folder can be out of reach: on a disk that is not attached, say, or owned by someone else. */
+function opening<T>(work: () => T): T {
+  try { return work(); } catch (error) {
+    console.error(`Switchyard cannot keep its data in ${dataDir}: ${(error as Error).message}\nMake that folder writable, or set SWITCHYARD_HOME to another one.`);
+    process.exit(1);
+  }
+}
+opening(() => fs.mkdirSync(path.join(dataDir, 'worktrees'), { recursive: true, mode: 0o700 }));
 
 // Starting on another port is no protection: a second copy would take the first one's agents for leftovers of a crash and stop them.
-const claim = claimFolder(dataDir);
+const claim = opening(() => claimFolder(dataDir));
 if (!claim) {
   console.error(`Switchyard is already running with the data in ${dataDir}. Use that one, or set SWITCHYARD_HOME to another folder to run a second.`);
   process.exit(1);
 }
-const store = new Store(path.join(dataDir, 'switchyard.sqlite'));
+const store = opening(() => new Store(path.join(dataDir, 'switchyard.sqlite')));
 store.compact();
 const engine = new Engine({ store, dataDir: fs.realpathSync(dataDir), agents: { claude: new ClaudeAgent(), demo: new DemoAgent() }, checkMinutes: minutes });
 const server = createServer({ store, engine, staticDir: path.join(root, 'dist'), claudeVersion: await claudeVersion() });

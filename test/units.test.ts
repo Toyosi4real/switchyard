@@ -336,6 +336,20 @@ test('settings that are present but empty mean the usual values', { timeout: 120
   child.kill('SIGKILL');
 });
 
+test('says so when its data cannot be kept where it was told to', { timeout: 120_000 }, async (t) => {
+  const { root, first } = await setup(t);
+  const sealed = path.join(root, 'sealed');
+  await fs.mkdir(path.join(sealed, 'worktrees'), { recursive: true });
+  await fs.chmod(sealed, 0o500);
+  first(() => fs.chmod(sealed, 0o700)); // or it could not be cleared away
+  await fs.writeFile(path.join(root, 'file'), '');
+  for (const home of [sealed, path.join(root, 'file', 'inside')]) {
+    const { said } = await startProgram(t, { SWITCHYARD_HOME: home });
+    assert.ok(said.startsWith(`Switchyard cannot keep its data in ${home}: `), said);
+    assert.match(said, /SWITCHYARD_HOME to another one\.\ncode 1$/);
+  }
+});
+
 test('a second copy cannot take over a data folder that is in use', { timeout: 120_000 }, async (t) => {
   const { root } = await setup(t);
   const home = path.join(root, 'home');
