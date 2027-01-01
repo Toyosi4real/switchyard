@@ -97,17 +97,19 @@ function Workspace({ state }: { state: AppState }) {
   if (found) predicted.current = { project: project.id, clashes: found };
   const clashes = predicted.current?.project === project.id ? predicted.current.clashes.filter((c) => [c.a, c.b].every((id) => inReview.some((t) => t.id === id))) : null;
 
-  // Approvals for the next train. One that can no longer travel drops out by itself.
-  const [approved, setApproved] = useState<string[]>([]);
+  // Approvals for the next train of every project. Each is for the version that was looked at: once the agent has changed its work, it has to be approved again.
+  const [approved, setApproved] = useState<Record<string, string>>({});
   // Every project has a latest train of its own, so one remembered id would bring another project's panel back.
   const [dismissed, setDismissed] = useState<string[]>(() => (localStorage.getItem(DISMISSED) ?? '').split(',').filter(Boolean));
   const train = state.trains.findLast((t) => t.projectId === project.id) ?? null;
   const running = train?.status === 'running';
   const ready = tasks.filter(canBoard);
-  const boarded = running ? [] : approved.filter((id) => ready.some((t) => t.id === id));
+  const boarded = running ? [] : ready.filter((t) => approved[t.id] === t.head).map((t) => t.id);
+  /** Exactly these of this project's changes are approved. */
+  const board = (ids: string[]): void => setApproved((all) => ({ ...all, ...Object.fromEntries(tasks.map((t) => [t.id, ids.includes(t.id) ? t.head : ''])) }));
   const dismiss = () => { if (train) { const next = [...dismissed.filter((id) => id !== train.id), train.id].slice(-50); localStorage.setItem(DISMISSED, next.join()); setDismissed(next); } };
   const showTrain = () => { setTaskId(null); setTimeout(() => document.getElementById('train')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); };
-  const startTrain = () => { showTrain(); api.startTrain(project.id, boarded).then(() => { setApproved([]); setError(''); }, (e: Error) => setError(e.message)); };
+  const startTrain = () => { showTrain(); api.startTrain(project.id, boarded).then(() => { board([]); setError(''); }, (e: Error) => setError(e.message)); };
 
   const needsYou = (id: string): number => state.tasks.filter((t) => t.projectId === id && GROUPS[0]!.has.includes(t.status)).length;
   const elsewhere = state.projects.filter((p) => p.id !== project.id && needsYou(p.id) > 0);
@@ -179,8 +181,8 @@ function Workspace({ state }: { state: AppState }) {
       </aside>
 
       {selected
-        ? <TaskView key={selected.id} task={selected} project={project} tasks={tasks} live={state.live} dropped={state.dropped} clashes={(clashes ?? []).filter((c) => c.a === selected.id || c.b === selected.id)} sandboxed={state.sandboxed} boarded={running ? null : boarded.includes(selected.id)} onBoard={(on) => setApproved(on ? [...boarded, selected.id] : boarded.filter((id) => id !== selected.id))} onBack={() => setTaskId(null)} onSelect={setTaskId} />
-        : <Overview project={project} tasks={tasks} live={state.live} clashes={clashes ?? []} train={train && !dismissed.includes(train.id) ? train : null} boarded={boarded} onBoard={setApproved} onDismiss={dismiss} onSelect={setTaskId} onNew={() => setDialog('task')} />}
+        ? <TaskView key={selected.id} task={selected} project={project} tasks={tasks} live={state.live} dropped={state.dropped} clashes={(clashes ?? []).filter((c) => c.a === selected.id || c.b === selected.id)} sandboxed={state.sandboxed} boarded={running ? null : boarded.includes(selected.id)} onBoard={(on) => board(on ? [...boarded, selected.id] : boarded.filter((id) => id !== selected.id))} onBack={() => setTaskId(null)} onSelect={setTaskId} />
+        : <Overview project={project} tasks={tasks} live={state.live} clashes={clashes ?? []} train={train && !dismissed.includes(train.id) ? train : null} boarded={boarded} onBoard={board} onDismiss={dismiss} onSelect={setTaskId} onNew={() => setDialog('task')} />}
 
       {dialog === 'task' && <NewTaskDialog project={project} claude={state.claudeVersion !== null} previous={tasks.filter((t) => t.agent === 'claude').at(-1)} onClose={() => setDialog(null)} onAdded={(t) => { setDialog(null); setTaskId(t.id); }} />}
       {dialog === 'project' && <ProjectDialog onClose={() => setDialog(null)} onAdded={choose} />}
@@ -190,7 +192,7 @@ function Workspace({ state }: { state: AppState }) {
         { name: 'New task', icon: 'plus', run: () => setDialog('task') },
         { name: 'Overview', icon: 'merge', run: () => setTaskId(null) },
         ...(boarded.length > 0 ? [{ name: `Start the merge train with ${boarded.length} approved`, icon: 'train' as const, run: startTrain }] : []),
-        ...(!running && ready.length > boarded.length ? [{ name: `Approve all ${ready.length} ready changes for the merge train`, icon: 'done' as const, run: () => { setApproved(ready.map((t) => t.id)); showTrain(); } }] : []),
+        ...(!running && ready.length > boarded.length ? [{ name: `Approve all ${ready.length} ready changes for the merge train`, icon: 'done' as const, run: () => { board(ready.map((t) => t.id)); showTrain(); } }] : []),
         ...(running ? [{ name: 'Stop the merge train', icon: 'stop' as const, run: () => { showTrain(); api.stopTrain(train.id).then(() => setError(''), (e: Error) => setError(e.message)); } }] : []),
         ...(train || boarded.length > 0 ? [{ name: 'Show the merge train', icon: 'train' as const, run: showTrain }] : []),
         { name: notices ? 'Turn notifications off' : 'Notify me when work needs me', icon: notices ? 'silent' : 'bell', run: toggleNotices },

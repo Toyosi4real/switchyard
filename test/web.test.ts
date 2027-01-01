@@ -51,6 +51,30 @@ test('a change is reviewed with a comment on a line, sent back and then merged',
   assert.deepEqual(page.errors, []);
 });
 
+test('an approval is for the version that was seen, and is kept while looking at another project', options, async (t) => {
+  const s = await setup(t);
+  git(s.repo, 'branch', 'release');
+  const other = await s.engine.addProject(s.repo, 'release');
+  const changing = s.add(async (c) => { await write('a.txt', c.resume ? 'two\n' : 'one\n')(c); }, { title: 'Changing' });
+  const steady = s.add(write('b.txt', 'x\n'), { title: 'Steady' });
+  const release = s.add(write('b.txt', 'y\n'), { title: 'For release', projectId: other.id });
+  for (const { id } of [changing, steady, release]) await s.until(id, 'review');
+  const at = (id: string): string => id.slice(0, 8);
+  const page = await openPage(t, s, `#/${at(s.project.id)}`);
+  await page.click('Approve all 2');
+  await page.see('2 changes approved');
+  await page.run(`location.hash = '#/${at(other.id)}/${at(release.id)}'`);
+  await page.click('Approve for the train');
+  await page.run(`location.hash = '#/${at(s.project.id)}'`);
+  await page.see('2 changes approved');
+  await s.engine.act(changing.id, 'revise', 'again');
+  await page.see('1 change approved');
+  await s.until(changing.id, 'review');
+  await page.see('2 changes ready for you');
+  await page.see('1 change approved');
+  assert.deepEqual(page.errors, []);
+});
+
 test('the keyboard opens the search, finds a task and stops it', options, async (t) => {
   const { store, engine, add, started, until, first } = await setup(t);
   add(hang, { title: 'Something else' });
