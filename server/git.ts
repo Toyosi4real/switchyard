@@ -211,14 +211,29 @@ export class Repo {
       const mode = describeMode(before!, after!);
       kinds.set(raw[i + 1]!, { letter: letter!, ...(mode ? { mode } : {}) });
     }
-    const files: FileDiff[] = [];
-    for (const f of (await this.#numstat(from, to)).slice(0, 200)) {
-      const tooLarge = f.additions + f.deletions > 3000;
-      const patch = f.binary || tooLarge ? '' : await git(['diff', '--no-color', '--no-renames', '--no-ext-diff', '--no-textconv', '-U3', from, to, '--', `:(literal)${f.path}`], this.path);
+    const files = (await this.#numstat(from, to)).slice(0, 200).map((f) => ({ ...f, tooLarge: f.additions + f.deletions > 3000 }));
+    const patches = await this.#patches(from, to, files.filter((f) => !f.binary && !f.tooLarge).map((f) => f.path));
+    return files.map((f) => {
       const { letter, mode } = kinds.get(f.path) ?? {};
-      files.push({ ...f, tooLarge, ...(mode ? { mode } : {}), change: ({ A: 'added', D: 'deleted' } as const)[letter as 'A' | 'D'] ?? 'modified', hunks: parseHunks(patch) });
+      return { ...f, ...(mode ? { mode } : {}), change: ({ A: 'added', D: 'deleted' } as const)[letter as 'A' | 'D'] ?? 'modified', hunks: parseHunks(patches.get(f.path) ?? '') };
+    });
+  }
+
+  /** The patch of each of these files. They are asked for together, since starting Git once for every file took seconds on a large change. */
+  async #patches(from: string, to: string, paths: string[]): Promise<Map<string, string>> {
+    if (paths.length === 0) return new Map();
+    const ask = (some: string[]): Promise<string> => git(['diff', '--no-color', '--no-renames', '--no-ext-diff', '--no-textconv', '-U3', from, to, '--', ...some.map((p) => `:(literal)${p}`)], this.path);
+    // Lines of a file are all indented by a sign, so only a header can begin with this.
+    const patches: string[] = [];
+    let last = '';
+    for (const part of `\n${await ask(paths)}`.split('\ndiff --git ').slice(1)) {
+      const name = part.slice(0, part.indexOf('\n'));
+      // A file that became a link, or the other way round, is told as one deleted and one added.
+      if (name === last) patches[patches.length - 1] += `\ndiff --git ${part}`; else patches.push(part);
+      last = name;
     }
-    return files;
+    if (patches.length !== paths.length) return new Map(await Promise.all(paths.map(async (p) => [p, await ask([p])] as const)));
+    return new Map(paths.map((p, i) => [p, patches[i]!]));
   }
 }
 

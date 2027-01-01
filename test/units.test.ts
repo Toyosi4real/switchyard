@@ -68,6 +68,31 @@ test('a diff is numbered correctly whatever the person has told Git about blank 
   assert.deepEqual(file!.hunks[0]!.lines.map((l) => [l.kind, l.text, l.newLine ?? l.oldLine]), [['same', 'one', 1], ['same', '', 2], ['del', 'two', 3], ['add', 'TWO', 3]]);
 });
 
+test('the files of a large change each keep their own lines', async (t) => {
+  const { repo, engine, add, until } = await setup(t);
+  const count = 60;
+  for (let i = 0; i < count; i++) await fs.writeFile(path.join(repo, `f ${i}é.txt`), `old ${i}\n`);
+  await fs.writeFile(path.join(repo, 'image.bin'), Buffer.from([0, 1, 2]));
+  await fs.writeFile(path.join(repo, 'turns'), 'text\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'many');
+  const task = add(async (c) => {
+    const at = (name: string): string => path.join(c.task.worktree, name);
+    for (let i = 0; i < count; i++) await fs.writeFile(at(`f ${i}é.txt`), `diff --git ${i}\n`);
+    await fs.writeFile(at('image.bin'), Buffer.from([0, 9]));
+    await fs.writeFile(at('huge.txt'), 'x\n'.repeat(3001));
+    await fs.rm(at('turns'));
+    await fs.symlink('a.txt', at('turns'));
+  });
+  await until(task.id, 'review');
+  const files = new Map((await engine.diff(task.id)).map((f) => [f.path, f]));
+  const lines = (name: string): string[] => files.get(name)!.hunks.flatMap((h) => h.lines.map((l) => `${l.kind} ${l.text}`));
+  assert.equal(files.size, count + 3);
+  for (let i = 0; i < count; i++) assert.deepEqual(lines(`f ${i}é.txt`), [`del old ${i}`, `add diff --git ${i}`]);
+  assert.deepEqual(lines('turns'), ['del text', 'add a.txt']);
+  assert.deepEqual([files.get('image.bin')!.binary, lines('image.bin'), files.get('huge.txt')!.tooLarge, lines('huge.txt')], [true, [], true, []]);
+});
+
 test('says so at the start when Git is missing or too old to merge without touching files', async () => {
   assert.match(gitProblem(null)!, /Git was not found/);
   assert.match(gitProblem('git version 2.39.5 (Apple Git-154)')!, /needs Git 2\.40 or newer, and this computer has 2\.39\.5/);
