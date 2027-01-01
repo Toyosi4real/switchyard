@@ -11,11 +11,12 @@ export const iconOf = (a: LoggedActivity): IconName => (a.kind === 'tool' ? TOOL
 /** How many of the latest steps there is room for. */
 const SHOWN = 9;
 
-interface Props { project: Project; tasks: Task[]; live: LoggedActivity[]; clashes: Clash[]; train: Train | null; boarded: string[]; onBoard(ids: string[]): void; onDismiss(): void; onSelect(id: string): void; onNew(): void }
+interface Props { project: Project; tasks: Task[]; live: LoggedActivity[]; clashes: Clash[]; train: Train | null; boarded: string[]; onBoard(ids: string[]): void; onDismiss(): void; onContinue(tasks: Task[]): void; onSelect(id: string): void; onNew(): void }
 
-export function Overview({ project, tasks, live, clashes, train, boarded, onBoard, onDismiss, onSelect, onNew }: Props) {
+export function Overview({ project, tasks, live, clashes, train, boarded, onBoard, onDismiss, onContinue, onSelect, onNew }: Props) {
   const ready = tasks.filter((t) => t.status === 'review');
   const stuck = tasks.filter((t) => t.status === 'failed' || t.status === 'interrupted');
+  const interrupted = stuck.filter((t) => t.status === 'interrupted');
   const busy = tasks.filter((t) => ['running', 'checking', 'merging'].includes(t.status));
   const merged = tasks.filter((t) => t.status === 'merged');
   const checked = tasks.filter((t) => t.checkResult);
@@ -56,7 +57,7 @@ export function Overview({ project, tasks, live, clashes, train, boarded, onBoar
           </dl>
           <div className="columns">
             <section>
-              <h2>Needs you</h2>
+              <header><h2>Needs you</h2>{interrupted.length > 1 && <button onClick={() => onContinue(interrupted)}>Continue all {interrupted.length} interrupted</button>}</header>
               {ready.length + stuck.length === 0 && <p className="quiet">Nothing right now. Finished work shows up here for review.</p>}
               <ul className="queue">{[...ready, ...stuck].map((t) => {
                 const n = clashes.filter((c) => c.a === t.id || c.b === t.id).length;

@@ -432,6 +432,19 @@ test('everything at work is stopped with one command', options, async (t) => {
   assert.deepEqual(page.errors, []);
 });
 
+test('everything a restart interrupted is continued with one button', options, async (t) => {
+  const s = await setup(t);
+  const all = [1, 2].map((n) => s.add(async (c) => { if (c.resume) await write(`${n}.txt`, 'x\n')(c); else await hang(c); }));
+  for (const { id } of all) await s.started(id);
+  await s.engine.shutdown();
+  const engine = new Engine({ store: s.store, dataDir: s.dataDir, agents: { claude: s.agent, demo: s.agent } });
+  s.first(() => engine.shutdown());
+  const page = await openPage(t, { ...s, engine });
+  await page.click('Continue all 2 interrupted');
+  await page.see('2 changes ready for you');
+  assert.deepEqual(page.errors, []);
+});
+
 test('coming back to the page after committing elsewhere shows what no longer fits', options, async (t) => {
   const s = await setup(t);
   const task = s.add(write('a.txt', 'theirs\n'));
