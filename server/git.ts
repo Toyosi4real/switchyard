@@ -291,6 +291,7 @@ export class Worktree {
 
 export function parseHunks(patch: string): DiffHunk[] {
   const hunks: DiffHunk[] = [];
+  let hunk: DiffHunk | undefined;
   let oldLine = 0;
   let newLine = 0;
   const lines = patch.split('\n');
@@ -300,10 +301,11 @@ export function parseHunks(patch: string): DiffHunk[] {
     if (start) {
       oldLine = Number(start[1]);
       newLine = Number(start[2]);
-      hunks.push({ header: start[3]!.trim(), lines: [] });
+      hunks.push(hunk = { header: start[3]!.trim(), lines: [] });
       continue;
     }
-    const hunk = hunks.at(-1);
+    // A file that became a link, or the other way round, comes as one deleted and one added, each with headers of its own. Lines of the file never start like this.
+    if (line.startsWith('diff --git ')) hunk = undefined;
     if (!hunk) continue; // file headers
     if (line[0] === '\\') hunk.lines.at(-1)!.unended = true;
     const text = line.slice(1);

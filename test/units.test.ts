@@ -42,6 +42,20 @@ test('a diff shows what no line of it can: how a file ends, and that it became a
   assert.deepEqual([files['run.sh']!.change, files['run.sh']!.hunks, files.link!.change], ['modified', [], 'added']);
 });
 
+test('a file that became a link shows only its own lines', async (t) => {
+  const { repo, engine, add, until } = await setup(t);
+  const task = add(async (c) => {
+    const at = (name: string): string => path.join(c.task.worktree, name);
+    await fs.rm(at('b.txt'));
+    await fs.symlink('a.txt', at('b.txt'));
+  });
+  await until(task.id, 'review');
+  const [file] = await engine.diff(task.id);
+  assert.equal(file!.mode, 'symbolic link');
+  assert.deepEqual(file!.hunks.flatMap((h) => h.lines.map((l) => `${l.kind} ${l.text}`)), ['del bee', 'add a.txt']);
+  assert.equal(git(repo, 'status', '--porcelain'), '');
+});
+
 test('a diff is numbered correctly whatever the person has told Git about blank lines', async (t) => {
   const { repo, engine, add, until } = await setup(t);
   git(repo, 'config', 'diff.suppressBlankEmpty', 'true');
