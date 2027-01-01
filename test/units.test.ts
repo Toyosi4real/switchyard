@@ -106,6 +106,7 @@ test('turns Claude Code output into activity', () => {
   assert.deepEqual(interpret({ type: 'assistant', message: { content: [{ type: 'text', text: 'Fixed /w/t/a.js' }, { type: 'tool_use', name: 'Edit', input: { file_path: '/w/t/src/a.js' } }, { type: 'thinking' }] } }, '/w/t'),
     [{ kind: 'say', text: 'Fixed a.js' }, { kind: 'tool', tool: 'Edit', text: '', file: 'src/a.js' }]);
   assert.deepEqual(interpret({ type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }, { type: 'tool_result', is_error: true, content: [{ type: 'text', text: 'bad' }] }] } }, '/w/t'), [{ kind: 'error', text: 'bad' }]);
+  assert.deepEqual(interpret({ type: 'user', message: { content: [{ type: 'tool_result', is_error: true, content: '<tool_use_error>There is no /w/t/src/b.js</tool_use_error>' }] } }, '/w/t'), [{ kind: 'error', text: 'There is no src/b.js' }]);
   assert.deepEqual(interpret({ type: 'something_new' }, '/w/t'), []);
 });
 

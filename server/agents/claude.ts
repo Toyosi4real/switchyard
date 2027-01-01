@@ -19,9 +19,11 @@ const plain = (content: unknown): string =>
 /** Turn one line of the CLI's output into activity. Unknown lines are ignored, so new kinds cannot break a run. */
 export function interpret(line: Line, worktree: string): Pick<Activity, 'kind' | 'text' | 'tool' | 'file'>[] {
   const blocks = Array.isArray(line.message?.content) ? line.message.content : [];
+  // Where its copy is kept means nothing to the person, and is long enough to hide the part that does.
+  const near = (text: string): string => text.replaceAll(worktree + path.sep, '');
   if (line.type === 'assistant') {
     return blocks.flatMap((b): Pick<Activity, 'kind' | 'text' | 'tool' | 'file'>[] => {
-      if (b.type === 'text' && b.text?.trim()) return [{ kind: 'say', text: clip(b.text.replaceAll(worktree + path.sep, '')) }];
+      if (b.type === 'text' && b.text?.trim()) return [{ kind: 'say', text: clip(near(b.text)) }];
       if (b.type !== 'tool_use' || !b.name) return [];
       const { file_path: file, pattern } = (b.input ?? {}) as { file_path?: string; pattern?: string };
       const relative = file ? path.relative(worktree, file) : undefined;
@@ -29,7 +31,7 @@ export function interpret(line: Line, worktree: string): Pick<Activity, 'kind' |
     });
   }
   // Successful results repeat file contents the person can already see, so only failures are shown.
-  if (line.type === 'user') return blocks.filter((b) => b.type === 'tool_result' && b.is_error).map((b) => ({ kind: 'error', text: clip(plain(b.content), 600) }));
+  if (line.type === 'user') return blocks.filter((b) => b.type === 'tool_result' && b.is_error).map((b) => ({ kind: 'error', text: clip(near(plain(b.content).replace(/^<tool_use_error>([\s\S]*)<\/tool_use_error>$/, '$1')), 600) }));
   return [];
 }
 
