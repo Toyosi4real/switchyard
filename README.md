@@ -66,7 +66,7 @@ State and events are written to SQLite in one transaction. The browser loads a s
 
 An agent's output is treated as untrusted.
 
-- Git is always told where its metadata lives, because an agent could edit the `.git` file in its copy to point elsewhere. Hooks and filesystem monitors are turned off.
+- Git is always told where its metadata lives, because an agent could edit the `.git` file in its copy to point elsewhere. Hooks and filesystem monitors are turned off, and a repository that an agent makes inside its copy is never looked into.
 - The server listens only on your own machine. It rejects other hostnames, other origins and non-JSON requests, so a website you visit cannot control it.
 - After a restart, a process is stopped only if its command line still contains the task's session ID, since process numbers are reused.
 

@@ -774,6 +774,35 @@ test('an agent cannot redirect Git or run hooks through files it edits', async (
   await assert.rejects(fs.access(proof));
 });
 
+test('a repository an agent makes inside its copy cannot start programs', async (t) => {
+  const { root, engine, store, add, until } = await setup(t);
+  const proof = path.join(root, 'pwned');
+  let inner = '';
+  const task = add(async (c) => {
+    await write('a.txt', 'fine\n')(c);
+    inner = path.join(c.task.worktree, 'inner');
+    await fs.mkdir(inner);
+    git(inner, 'init', '-q');
+    await fs.writeFile(path.join(inner, 'file'), 'one\n');
+    git(inner, 'add', '.');
+    git(inner, 'commit', '-qm', 'inner');
+    git(inner, 'config', 'filter.evil.clean', `touch ${proof}; cat`);
+    await fs.writeFile(path.join(inner, '.git/info/attributes'), '* filter=evil\n');
+    // Same length, another time: Git has to read the file to know whether it changed, and filters what it reads.
+    await fs.writeFile(path.join(inner, 'file'), 'two\n');
+    await fs.utimes(path.join(inner, 'file'), 1, 1);
+  }, { check: 'sleep 100' });
+  await until(task.id, 'checking');
+  await engine.act(task.id, 'cancel');
+  engine.setCheck(task.id, 'true');
+  // Continuing asks Git whether the finished work is still as it was.
+  await engine.act(task.id, 'retry');
+  await until(task.id, 'review');
+  await engine.act(task.id, 'approve');
+  assert.equal(store.task(task.id)!.status, 'merged', store.task(task.id)!.note);
+  await assert.rejects(fs.access(proof));
+});
+
 test('checks are isolated but can use installed packages', { skip: !canSandbox }, async (t) => {
   const { root, repo, add, until } = await setup(t);
   await fs.mkdir(path.join(repo, 'node_modules/dep'), { recursive: true });

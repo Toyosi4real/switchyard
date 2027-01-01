@@ -15,6 +15,9 @@ const SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-
   '-c', 'diff.suppressBlankEmpty=false',
   // Git would otherwise replay how the person once resolved a similar conflict, leaving no markers for the agent that is about to be told of them.
   '-c', 'rerere.enabled=false'];
+// An agent can also make a repository inside its copy, with settings of its choosing: looking for
+// edits in it would start Git there, and with it any program those settings name.
+const SHALLOW = '--ignore-submodules=dirty';
 type Env = Record<string, string>;
 const IDENTITY: Env = { GIT_AUTHOR_NAME: 'Switchyard', GIT_AUTHOR_EMAIL: 'switchyard@localhost', GIT_COMMITTER_NAME: 'Switchyard', GIT_COMMITTER_EMAIL: 'switchyard@localhost' };
 
@@ -182,7 +185,7 @@ export class Repo {
   async assertClean(branch: string, again = 'approve again'): Promise<string | null> {
     if (await this.#rebasing(branch)) throw new GitError(`You are in the middle of rebasing ${branch}. Finish or abort that, then ${again}.`);
     const holder = await this.#holder(branch);
-    if (holder && (await git(['status', '--porcelain', '--untracked-files=no'], holder)).trim()) {
+    if (holder && (await git(['status', '--porcelain', '--untracked-files=no', SHALLOW], holder)).trim()) {
       throw new GitError(`You have uncommitted changes in ${holder}. Commit or stash them, then ${again}.`);
     }
     return holder;
@@ -273,7 +276,7 @@ export class Worktree {
 
   /** True when the copy holds exactly this commit: nothing edited, added or half merged since. */
   async isCleanAt(commit: string): Promise<boolean> {
-    return await this.head() === commit && (await this.#run('status', '--porcelain')).trim() === '';
+    return await this.head() === commit && (await this.#run('status', '--porcelain', '--untracked-files=all', SHALLOW)).trim() === '';
   }
 
   /** Back to exactly this commit. Files Git is told to ignore stay, such as caches that make the next check faster. */
@@ -284,7 +287,7 @@ export class Worktree {
 
   async commitAll(message: string): Promise<string> {
     await this.#run('add', '--all');
-    const clean = (await exec(this.#args(['diff', '--cached', '--quiet']), this.path)).code === 0;
+    const clean = (await exec(this.#args(['diff', '--cached', '--quiet', SHALLOW]), this.path)).code === 0;
     if (!clean || await this.merging()) await this.#run('commit', '--quiet', '--allow-empty', '--no-verify', '-m', message);
     return await this.head();
   }
@@ -311,7 +314,7 @@ export class Worktree {
   /** Bring the target branch in, leaving conflict markers in the files for the agent to resolve. */
   async startMerge(commit: string): Promise<string[]> {
     const { code, stderr } = await exec(this.#args(['merge', '--no-ff', '--no-commit', '--quiet', commit]), this.path, IDENTITY);
-    const files = (await this.#run('diff', '--name-only', '--diff-filter=U', '-z')).split('\0').filter(Boolean);
+    const files = (await this.#run('diff', '--name-only', '--diff-filter=U', '-z', SHALLOW)).split('\0').filter(Boolean);
     if (code !== 0 && files.length === 0) throw new GitError(stderr.trim() || 'The merge could not be started');
     return files;
   }
