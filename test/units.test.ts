@@ -12,6 +12,7 @@ import { gitProblem, gitVersion, parseHunks } from '../server/git.ts';
 import { createServer, isTrusted } from '../server/http.ts';
 import { isOurProcess, runCheck, settled } from '../server/process.ts';
 import { Store } from '../server/store.ts';
+import { Feed, type FromFeed, type Port, type Source, type ToFeed } from '../web/src/feed.ts';
 import { folderOf, nameOf } from '../web/src/names.ts';
 import { newsBetween } from '../web/src/news.ts';
 import { git, hang, setup, write } from './helpers.ts';
@@ -152,6 +153,68 @@ test('events replay without gaps or repeats, even when more arrive meanwhile', a
   assert.deepEqual(seen.map((e) => e.seq), Array.from({ length: store.lastSeq() - middle }, (_, i) => middle + 1 + i));
   const latest = new Map(seen.flatMap((e) => (e.type === 'task' ? [[e.task.id, e.task]] : [])));
   for (const [id, task] of latest) assert.deepEqual(task, store.task(id));
+});
+
+test('pages that share a connection each get every event once, whenever they join', () => {
+  type Hear = (m?: MessageEvent<string>) => void;
+  const sources: { url: string; said: Record<string, Hear>; closed: boolean; readyState: number; onopen?: Hear; onerror?: Hear; onmessage?: Hear }[] = [];
+  const feed = new Feed((url) => {
+    const source = { url, said: {} as Record<string, Hear>, closed: false, readyState: 1, addEventListener(name: string, listener: Hear) { this.said[name] = listener; }, close() { this.closed = true; } };
+    sources.push(source);
+    return source as unknown as Source;
+  });
+  const message = (data: unknown): MessageEvent<string> => ({ data }) as MessageEvent<string>;
+  const happen = (...seqs: number[]): void => { for (const seq of seqs) sources.at(-1)!.onmessage!(message(JSON.stringify({ seq }))); };
+  const join = () => {
+    const heard: FromFeed[] = [];
+    const port: Port = { onmessage: null, postMessage: (m) => heard.push(m) };
+    feed.join(port);
+    const say = (data: ToFeed): void => port.onmessage!({ data } as MessageEvent<ToFeed>);
+    return { heard, say, seqs: () => heard.flatMap((m) => ('event' in m ? [m.event.seq] : [])) };
+  };
+  const [a, b, c] = [join(), join(), join()];
+  a.say({ seq: 10, db: 'x' });
+  sources[0]!.onopen!();
+  sources[0]!.said.run!(message('first'));
+  happen(11, 12, 13);
+  b.say({ seq: 12, db: 'x' });
+  happen(14);
+  assert.deepEqual([a.seqs(), b.seqs()], [[11, 12, 13, 14], [13, 14]]);
+  assert.deepEqual(b.heard.filter((m) => !('event' in m)), [{ run: 'first' }, { connected: true }]);
+  c.say({ seq: 9, db: 'x' });
+  assert.deepEqual(c.heard, [{ reset: 'now' }], 'from before the connection began, something would be missing');
+  happen(...Array.from({ length: 300 }, (_, i) => 15 + i));
+  c.say({ seq: 20, db: 'x' });
+  assert.deepEqual(c.heard, [{ reset: 'now' }, { reset: 'now' }], 'and so it would from further back than is kept');
+  assert.deepEqual([sources.length, sources[0]!.url], [1, '/api/stream?after=10&db=x']);
+
+  sources[0]!.onerror!();
+  assert.deepEqual(b.heard.at(-1), { connected: false });
+  c.say({ seq: 314, db: 'x' });
+  assert.deepEqual([sources.length, sources[0]!.closed, sources[1]!.url], [2, true, '/api/stream?after=314&db=x'], 'a page that got through shows that it is worth trying now');
+  sources[1]!.onopen!();
+  happen(315);
+  for (const page of [a, b, c]) assert.deepEqual(page.heard.slice(-2), [{ connected: true }, { event: { seq: 315 } }]);
+
+  const d = join();
+  d.say({ seq: 3, db: 'y' });
+  assert.deepEqual(a.heard.at(-1), { reset: 'now' }, 'the others follow a database that is gone');
+  assert.equal(sources[2]!.url, '/api/stream?after=3&db=y');
+  happen(4);
+  assert.deepEqual([a.heard.at(-1), d.seqs()], [{ reset: 'now' }, [4]], 'nothing of the new one reaches a page that has not loaded it');
+  a.say({ seq: 4, db: 'y' });
+  sources[2]!.said.reset!(message('{}'));
+  assert.deepEqual([a.heard.at(-1), d.heard.at(-1), sources[2]!.closed], [{ reset: 'now' }, { reset: 'now' }, true]);
+
+  a.say({ seq: 5, db: 'z' });
+  d.say({ seq: 5, db: 'z' });
+  a.say('leave');
+  assert.equal(sources[3]!.closed, false);
+  d.say('leave');
+  assert.equal(sources[3]!.closed, true, 'nobody is left to follow it for');
+  a.say({ seq: 6, db: 'z' });
+  Object.assign(sources[4]!, { readyState: 2 }).onerror!();
+  assert.deepEqual(a.heard.slice(-2), [{ connected: false }, { reset: 'soon' }], 'a wrong answer is not asked for again at once');
 });
 
 test('old state changes are cleared from the log, while history and the latest changes stay', async (t) => {

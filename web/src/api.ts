@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import type { Action, AppEvent, Clash, FileDiff, LoggedActivity, NewTask, Project, Snapshot, Task, Train } from '../../shared/types.ts';
+import { Feed, type FromFeed, type ToFeed } from './feed.ts';
 
 async function request<T>(url: string, body?: unknown): Promise<T> {
   const response = await fetch(url, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -68,40 +69,66 @@ function reduce(state: AppState | null, message: { snapshot: Snapshot } | { rest
   }
 }
 
-/** One snapshot, then a stream of changes from exactly that point. The browser reconnects by itself. */
+/** The connection of this page alone, for a browser that cannot share one between pages. */
+let own: Feed | null = null;
+
+/** A line to the feed that all pages of this browser share. `onFail` is told if that turns out not to work, and the next call gives a feed of the page's own. */
+function joinFeed(onFail: () => void): MessagePort {
+  if (!own && 'SharedWorker' in globalThis) {
+    const worker = new SharedWorker(new URL('./feed.worker.ts', import.meta.url), { type: 'module', name: 'switchyard' });
+    worker.onerror = () => { own ??= new Feed((url) => new EventSource(url)); onFail(); };
+    return worker.port;
+  }
+  own ??= new Feed((url) => new EventSource(url));
+  const { port1, port2 } = new MessageChannel();
+  own.join(port2);
+  return port1;
+}
+
+/** One snapshot, then every change from exactly that point. */
 export function useAppState(): { state: AppState | null; connected: boolean; failed: string | null } {
   const [state, dispatch] = useReducer(reduce, null);
   const [connected, setConnected] = useState(true);
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
-    let source: EventSource | null = null;
-    let closed = false;
+    let feed: MessagePort | null = null;
+    let attempt = 0;
     let timer: ReturnType<typeof setTimeout>;
-    const again = (): void => { clearTimeout(timer); timer = setTimeout(load, 2000); };
+    const leave = (): void => {
+      attempt++;
+      clearTimeout(timer);
+      if (!feed) return;
+      // What is still on its way belongs to the state from before, and would leave a hole in the next one.
+      feed.onmessage = null;
+      feed.postMessage('leave' satisfies ToFeed);
+      feed = null;
+    };
+    const again = (): void => { leave(); timer = setTimeout(load, 2000); };
     const load = (): void => {
+      leave();
+      const mine = attempt;
       request<Snapshot>('/api/state').then((snapshot) => {
-        if (closed) return;
+        if (mine !== attempt) return;
         setFailed(null);
         dispatch({ snapshot });
-        source = new EventSource(`/api/stream?after=${snapshot.seq}&db=${snapshot.db}`);
-        source.onopen = () => setConnected(true);
         // The events tell everything but what Switchyard finds out as it starts, such as whether Claude Code has been installed by now.
         let { run } = snapshot;
-        source.addEventListener('run', (m: MessageEvent<string>) => {
-          if (m.data !== run) request<Snapshot>('/api/state').then((restarted) => { run = restarted.run; dispatch({ restarted }); }, () => { /* lost again, and told again next time */ });
-        });
-        source.onerror = () => {
-          setConnected(false);
-          // The browser tries again by itself, except when it got an answer it did not understand.
-          if (source?.readyState === EventSource.CLOSED) again();
+        feed = joinFeed(() => { if (mine === attempt) load(); });
+        feed.onmessage = ({ data }: MessageEvent<FromFeed>) => {
+          if ('event' in data) dispatch({ event: data.event });
+          else if ('connected' in data) setConnected(data.connected);
+          else if ('reset' in data) { if (data.reset === 'now') load(); else again(); }
+          else if (data.run !== run) request<Snapshot>('/api/state').then((restarted) => { run = restarted.run; dispatch({ restarted }); }, () => { /* lost again, and told again next time */ });
         };
-        source.onmessage = (m: MessageEvent<string>) => dispatch({ event: JSON.parse(m.data) as AppEvent });
-        // The server no longer has the log this page was following. Start again from what it has now.
-        source.addEventListener('reset', () => { source?.close(); load(); });
-      }, (error: Error) => { if (!closed) { setFailed(error.message); again(); } });
+        feed.postMessage({ seq: snapshot.seq, db: snapshot.db } satisfies ToFeed);
+      }, (error: Error) => { if (mine === attempt) { setFailed(error.message); again(); } });
     };
+    // A shared feed is not told when a page closes. One that Back brings to life again has missed what happened meanwhile.
+    const shown = (e: PageTransitionEvent): void => { if (e.persisted) load(); };
+    addEventListener('pagehide', leave);
+    addEventListener('pageshow', shown);
     load();
-    return () => { closed = true; clearTimeout(timer); source?.close(); };
+    return () => { removeEventListener('pagehide', leave); removeEventListener('pageshow', shown); leave(); };
   }, []);
   return { state, connected, failed };
 }

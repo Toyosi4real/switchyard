@@ -531,6 +531,55 @@ test('an open page finds its way back after a restart, and learns what has chang
   assert.deepEqual(page.errors, []);
 });
 
+test('eight pages open at once all stay live on one connection', options, async (t) => {
+  const s = await setup(t);
+  const first = await openPage(t, s);
+  const pages = [first];
+  while (pages.length < 8) pages.push(await first.another());
+  const everywhere = (text: string): Promise<void[]> => Promise.all(pages.map((page) => page.see(text)));
+  const task = s.add(hang, { title: 'Seen by all' });
+  await everywhere('Seen by all');
+  assert.equal(first.streams(), 1);
+  // Each can still ask for things of its own, which is what stopped working at the sixth page.
+  for (const [i, page] of pages.entries()) {
+    await page.click(i % 2 === 0 ? 'More agents at once' : 'Fewer agents at once');
+    await everywhere(`of ${i % 2 === 0 ? 4 : 3} agents busy`);
+  }
+  // Together they come back after a restart, and learn what was found out at the start.
+  await first.restart(null);
+  await s.engine.act(task.id, 'cancel');
+  await everywhere('Stopped');
+  for (const page of pages) { await page.click('New task'); await page.see('Claude Code was not found'); await page.press('Escape'); }
+  assert.equal(first.streams(), 1);
+  // Closing or reloading some leaves the others as they were.
+  await pages.pop()!.send('Page.close');
+  await first.send('Page.reload');
+  await first.see('Seen by all');
+  s.add(hang, { title: 'After the reload' });
+  await everywhere('After the reload');
+  assert.equal(first.streams(), 1);
+  assert.deepEqual(first.errors, []);
+});
+
+test('a browser that cannot share a connection between pages gives each its own', options, async (t) => {
+  const s = await setup(t);
+  const page = await openPage(t, s);
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: 'delete globalThis.SharedWorker' });
+  await page.send('Page.reload');
+  await page.until(`!('SharedWorker' in globalThis) && document.querySelector('h1')`);
+  s.add(hang, { title: 'Still live' });
+  await page.see('Still live');
+  // The same goes for one whose shared part cannot be loaded.
+  const other = await page.another();
+  await other.send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const Real = SharedWorker; globalThis.SharedWorker = function (url, o) { return new Real('/gone.js', { ...o, name: 'gone' }); }; }` });
+  await other.send('Page.reload');
+  await other.until(`String(globalThis.SharedWorker).includes('gone.js') && document.querySelector('h1')`);
+  s.add(hang, { title: 'Live as well' });
+  await other.see('Live as well');
+  await page.see('Live as well');
+  assert.equal(page.streams(), 2);
+});
+
 test('a page that cannot reach Switchyard tries again by itself', options, async (t) => {
   const s = await setup(t);
   const page = await openPage(t, s);

@@ -37,7 +37,11 @@ export class Page {
   readonly errors: string[];
   /** Ends the server and starts another at the same address, which finds this version of Claude Code. */
   readonly restart: (claudeVersion: string | null) => Promise<void>;
-  constructor(send: Page['send'], errors: string[], restart: Page['restart']) { this.#send = send; this.errors = errors; this.restart = restart; }
+  /** Opens another page in the same browser. */
+  readonly another: (hash?: string) => Promise<Page>;
+  /** How many connections for live updates the server holds at this moment. */
+  readonly streams: () => number;
+  constructor(send: Page['send'], errors: string[], { restart, another, streams }: Pick<Page, 'restart' | 'another' | 'streams'>) { this.#send = send; this.errors = errors; this.restart = restart; this.another = another; this.streams = streams; }
   send = (method: string, params?: object): Promise<Record<string, unknown>> => this.#send(method, params);
 
   async run<T>(expression: string): Promise<T> {
@@ -74,8 +78,10 @@ export class Page {
 /** Serves the given engine with the real interface, and opens it in a headless browser. */
 export async function openPage(t: TestContext, { store, engine, first }: Pick<Awaited<ReturnType<typeof setup>>, 'store' | 'engine' | 'first'>, hash = ''): Promise<Page> {
   const staticDir = await buildInterface();
+  const streams = new Set<object>();
   const serve = async (claudeVersion: string | null, port = 0) => {
     const made = createServer({ store, engine, staticDir, claudeVersion });
+    made.on('request', (req, res) => { if (req.url?.startsWith('/api/stream')) { streams.add(res); res.on('close', () => streams.delete(res)); } });
     // While nothing listens there, another program on a busy machine may be given the address for a moment.
     for (const end = Date.now() + 45_000; ;) {
       try {
@@ -139,13 +145,16 @@ export async function openPage(t: TestContext, { store, engine, first }: Pick<Aw
     waiting.set(++last, { resolve, reject });
     socket.send(JSON.stringify({ id: last, method, params, sessionId }));
   });
-  const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
-  const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
-  const page = new Page((method, params) => call(method, params, sessionId as string), errors, restart);
-  await page.send('Runtime.enable');
-  await page.send('Page.enable');
-  await page.send('Page.navigate', { url: `http://127.0.0.1:${port}/${hash}` });
-  // Keys pressed before the interface is up would go nowhere.
-  await page.until(`document.querySelector('h1')`);
-  return page;
+  const open = async (hash = ''): Promise<Page> => {
+    const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
+    const page = new Page((method, params) => call(method, params, sessionId as string), errors, { restart, another: open, streams: () => streams.size });
+    await page.send('Runtime.enable');
+    await page.send('Page.enable');
+    await page.send('Page.navigate', { url: `http://127.0.0.1:${port}/${hash}` });
+    // Keys pressed before the interface is up would go nowhere.
+    await page.until(`document.querySelector('h1')`);
+    return page;
+  };
+  return await open(hash);
 }

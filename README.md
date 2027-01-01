@@ -60,7 +60,7 @@ A task held back because of a conflict or a failed combination has one button th
 
 Your branch only ever moves to a combination whose check passed. A train will not start while you have uncommitted changes in your folder. If you make some, or commit to the branch, while it runs, it stops there instead of moving your branch. **Stop the train** keeps what has merged and returns the rest to review. If Switchyard closes or crashes mid-train, the next start asks Git which tasks reached the branch, returns the others to review and says so. The train is not resumed behind your back.
 
-State and events are written to SQLite in one transaction. The browser loads a snapshot, then follows the event stream from exactly that point, so a dropped connection loses nothing.
+State and events are written to SQLite in one transaction. The browser loads a snapshot, then follows the event stream from exactly that point, so a dropped connection loses nothing. All pages open in one browser share a single connection, held by a shared worker, because browsers allow only six to one address.
 
 ## Security
 
@@ -81,7 +81,6 @@ An agent's output is treated as untrusted.
 - A check is stopped after five minutes and counted as failed. Each project can have a limit of its own, under **Settings for this project** in the project menu, and `SWITCHYARD_CHECK_MINUTES` changes the usual one.
 - An agent is confined by Claude Code's own restricted mode, not by the sandbox used for checks.
 - The cost of a run you stop is not reported by Claude Code, so it is missing from the total until the task continues.
-- Keep at most five pages of it open in one browser. Each holds a connection for live updates, and browsers allow six to one address, so a sixth page would leave none to work with.
 - There is no sign-in. It is built for one person on one computer.
 
 ## Development
@@ -103,6 +102,7 @@ node --test test/units.test.ts   # one test file
 | `server/http.ts` | API, event stream and request checks |
 | `shared/types.ts` | types and allowed status changes, used by both sides |
 | `web/src/` | the interface |
+| `web/src/feed.ts` | the live updates that all open pages share |
 
 `SWITCHYARD_HOME` changes where data is kept (default `~/.switchyard`), `PORT` changes the port, and `SWITCHYARD_CHECK_MINUTES` changes how long a check may run before it is stopped (default 5).
 
