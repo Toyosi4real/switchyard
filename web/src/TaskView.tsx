@@ -26,6 +26,10 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
   const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState<'discard' | 'merge' | null>(null);
+  // The question takes the place of the button that asked it. Focus goes to the safe answer, and back to the button afterwards, or the keyboard would be left nowhere.
+  const asked = useRef<'discard' | 'merge' | null>(null);
+  const ask = (what: 'discard' | 'merge'): void => { asked.current = what; setConfirming(what); };
+  const escape = (e: KeyboardEvent): void => { if (e.key === 'Escape') setConfirming(null); };
   const checkFailed = task.checkResult?.ok === false;
   const now = useNow(isActive(task.status));
   // A run ends when it reaches review or fails. Later dates, such as the merge, say nothing about how long the work took.
@@ -41,6 +45,7 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
     setBusy(action);
     setError('');
     setConfirming(null);
+    asked.current = null;
     try {
       await api.act(task.id, action, text);
       if (action === 'revise') { setMessage(''); setComments([]); }
@@ -93,14 +98,14 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
           {canDo('resolve', task.status) && outgrown && <button className="primary" disabled={busy !== null} onClick={() => act('resolve')}>Bring in {project.target} and ask the agent to fix it</button>}
           {canDo('recheck', task.status) && checkFailed && !outgrown && confirming === null && <button disabled={busy !== null} onClick={() => act('recheck')}>Run the check again</button>}
           {canDo('approve', task.status) && !conflicted && checkFailed && (confirming === 'merge'
-            ? <span className="confirm">The check failed. Merge it into {project.target} regardless? <button className="danger" onClick={() => act('approve', FORCE)}>Merge anyway</button><button onClick={() => setConfirming(null)}>Go back</button></span>
-            : <button disabled={busy !== null} onClick={() => setConfirming('merge')}>Merge anyway...</button>)}
+            ? <span className="confirm" onKeyDown={escape}>The check failed. Merge it into {project.target} regardless? <button className="danger" onClick={() => act('approve', FORCE)}>Merge anyway</button><button autoFocus onClick={() => setConfirming(null)}>Go back</button></span>
+            : <button autoFocus={asked.current === 'merge'} disabled={busy !== null} onClick={() => ask('merge')}>Merge anyway...</button>)}
           {canDo('resolve', task.status) && conflicted && <button className="primary" disabled={busy !== null} onClick={() => act('resolve')}>Ask the agent to resolve it</button>}
           {canDo('retry', task.status) && <button className="primary" disabled={busy !== null} onClick={() => act('retry')}>{task.runs > 0 ? 'Continue' : 'Try again'}</button>}
           {canDo('cancel', task.status) && task.note !== ON_TRAIN && <button disabled={busy !== null} onClick={() => act('cancel')}>{task.status === 'merging' ? 'Stop the merge' : 'Stop'}</button>}
           {canDo('discard', task.status) && confirming !== 'merge' && (confirming === 'discard'
-            ? <span className="confirm">Delete this work for good? <button className="danger" onClick={() => act('discard')}>Discard</button><button onClick={() => setConfirming(null)}>Keep</button></span>
-            : <button disabled={busy !== null} onClick={() => setConfirming('discard')}>Discard</button>)}
+            ? <span className="confirm" onKeyDown={escape}>Delete this work for good? <button className="danger" onClick={() => act('discard')}>Discard</button><button autoFocus onClick={() => setConfirming(null)}>Keep</button></span>
+            : <button autoFocus={asked.current === 'discard'} disabled={busy !== null} onClick={() => ask('discard')}>Discard</button>)}
         </div>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="tabs" role="tablist" aria-label="Task details" onKeyDown={arrows}>

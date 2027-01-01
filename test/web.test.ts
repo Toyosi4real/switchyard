@@ -138,6 +138,26 @@ test('a half-written review and a half-written task survive a reload', options, 
   assert.deepEqual(page.errors, []);
 });
 
+test('a question before something final is asked and answered from the keyboard', options, async (t) => {
+  const s = await setup(t);
+  const task = s.add(write('a.txt', 'x\n'), { check: 'false' });
+  await s.until(task.id, 'review');
+  const page = await openPage(t, s, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
+  const focused = (text: string): Promise<void> => page.until(`document.activeElement.innerText === '${text}'`);
+  for (const [button, safe] of [['Discard', 'Keep'], ['Merge anyway...', 'Go back']] as const) {
+    await page.click(button);
+    await focused(safe);
+    await page.press('Escape');
+    await focused(button);
+    await page.press('Enter');
+    await focused(safe);
+    await page.press('Enter');
+    await focused(button);
+  }
+  assert.equal(s.store.task(task.id)!.status, 'review');
+  assert.deepEqual(page.errors, []);
+});
+
 test('the keyboard opens the search, finds a task and stops it', options, async (t) => {
   const { store, engine, add, started, until, first } = await setup(t);
   add(hang, { title: 'Something else' });
