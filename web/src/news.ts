@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { isActive, isConflicted, type Project, type Task, type Train } from '../../shared/types.ts';
+import { MERGE_STOPPED, ON_TRAIN, isActive, isConflicted, type Project, type Task, type Train } from '../../shared/types.ts';
 
 export interface News { /** What it is about, so that a later word on the same thing can replace this one. */ id: string; projectId: string; taskId: string | null; title: string; text: string }
 interface Seen { projects: readonly Project[]; tasks: readonly Task[]; trains: readonly Train[] }
@@ -10,7 +10,16 @@ export function newsBetween(before: Seen, after: Seen): News[] {
   const place = (id: string): string => after.projects.find((p) => p.id === id)?.name ?? '';
   for (const task of after.tasks) {
     const was = before.tasks.find((t) => t.id === task.id);
-    if (!was || was === task || !(isActive(was.status) || was.status === 'queued')) continue;
+    if (!was || was === task || was.status === task.status) continue;
+    if (was.status === 'merging') {
+      // What a train carries is told once, when the train is done. The person who stopped a merge knows that it stopped.
+      if (was.note === ON_TRAIN || task.note.startsWith(MERGE_STOPPED)) continue;
+      const target = after.projects.find((p) => p.id === task.projectId)?.target;
+      const text = task.status === 'merged' ? `Merged into ${target}` : `Not merged. ${task.note}`;
+      news.push({ id: task.id, projectId: task.projectId, taskId: task.id, title: task.title, text: `${text} (${place(task.projectId)})` });
+      continue;
+    }
+    if (!(isActive(was.status) || was.status === 'queued')) continue;
     const text = task.status === 'failed' ? `Stopped early: ${task.note}`
       : task.status !== 'review' ? null
       : isConflicted(task) ? 'Finished, but it conflicts with your branch'

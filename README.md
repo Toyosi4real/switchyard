@@ -29,7 +29,7 @@ For your own code, choose **Open a project** and enter the folder of a Git repos
 
 Real agents use your Claude Code plan or API credit. Every task has a spending limit per run.
 
-Press <kbd>⌘K</kbd> (<kbd>Ctrl</kbd> <kbd>K</kbd> elsewhere) to search tasks, start a new one, approve and start a merge train, stop it, or switch, open and remove projects from the keyboard. <kbd>⌘ Enter</kbd> starts the task you are writing, or sends your request for changes to the agent. The bell turns on browser notifications for finished tasks, tasks that stopped early and merge trains that ended, shown only while you are in another window. The address keeps the project and task you are on, so reloading, Back and bookmarks all work.
+Press <kbd>⌘K</kbd> (<kbd>Ctrl</kbd> <kbd>K</kbd> elsewhere) to search tasks, start a new one, approve and start a merge train, stop it, or switch, open and remove projects from the keyboard. <kbd>⌘ Enter</kbd> starts the task you are writing, or sends your request for changes to the agent. The bell turns on browser notifications for finished tasks, tasks that stopped early, and merges and merge trains that ended, shown only while you are in another window. The address keeps the project and task you are on, so reloading, Back and bookmarks all work.
 
 ## How it works
 

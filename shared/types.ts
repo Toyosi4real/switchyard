@@ -147,6 +147,9 @@ export const isConflicted = (task: Pick<Task, 'status' | 'note'>): boolean => ta
 /** The note on a task while a train carries it. It is stopped with its train, not on its own. */
 export const ON_TRAIN = 'On the merge train';
 
+/** How the note on a task begins when the person stopped its merge. */
+export const MERGE_STOPPED = 'You stopped the merge.';
+
 /** A task can join a train when it is waiting for review, its own check did not fail and it is not known to conflict. */
 export const canBoard = (task: Pick<Task, 'status' | 'checkResult' | 'head' | 'note'>): boolean =>
   task.status === 'review' && task.head !== '' && task.checkResult?.ok !== false && !isConflicted(task);

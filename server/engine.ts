@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { CHECK_LIMIT, canBoard, canDo, conflictNote, isActive, isConflicted, trainOrder, FORCE, ON_TRAIN, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
+import { CHECK_LIMIT, canBoard, canDo, conflictNote, isActive, isConflicted, trainOrder, FORCE, MERGE_STOPPED, ON_TRAIN, type Action, type AgentKind, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
 import type { Agent, AgentOutcome } from './agents/agent.ts';
 import { GitError, Repo, type Worktree } from './git.ts';
 import { isOurProcess, killGroup, runCheck } from './process.ts';
@@ -417,7 +417,7 @@ export class Engine {
     const store = this.#store;
     const back = (note: string, extra: Partial<Task> = {}): void => { store.update(task.id, { status: 'review', note, mergeCommit: '', ...extra }); };
     const trial = this.#trialOf(task);
-    const stopped = 'You stopped the merge. Nothing has reached the branch.';
+    const stopped = `${MERGE_STOPPED} Nothing has reached the branch.`;
     if (stop.aborted) return back(stopped); // while it waited for its turn
     try {
       const { project, repo } = await this.#open(task);
