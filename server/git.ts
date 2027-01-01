@@ -110,7 +110,8 @@ export class Repo {
     const wanted = path.join(await realpath(dir), '.git');
     for (const name of await readdir(root).catch(() => [])) {
       const recorded = (await readFile(path.join(root, name, 'gitdir'), 'utf8').catch(() => '')).trim();
-      if (recorded && path.join(await realpath(path.dirname(recorded)).catch(() => ''), '.git') === wanted) return new Worktree(dir, path.join(root, name));
+      // Git can be told to write this path relative to the file that holds it.
+      if (recorded && path.join(await realpath(path.resolve(root, name, path.dirname(recorded))).catch(() => ''), '.git') === wanted) return new Worktree(dir, path.join(root, name));
     }
     throw new GitError('The working copy of this task is missing');
   }

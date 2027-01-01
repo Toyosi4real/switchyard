@@ -93,6 +93,15 @@ test('waits for a worktree that another program is still creating', async (t) =>
   assert.equal(await read(path.join(root, 'mine'), 'b.txt'), 'bee\n');
 });
 
+test('works in a repository that links its worktrees with relative paths', async (t) => {
+  const { repo, engine, add, until } = await setup(t);
+  git(repo, 'config', 'worktree.useRelativePaths', 'true');
+  const task = add(write('a.txt', 'agent\n'));
+  assert.equal((await until(task.id, 'review', 'failed')).note, '');
+  await engine.act(task.id, 'approve');
+  assert.equal(await read(repo, 'a.txt'), 'agent\n');
+});
+
 test('merging never overwrites the user\'s uncommitted work', async (t) => {
   const { repo, engine, store, add, until } = await setup(t);
   const task = add(write('a.txt', 'agent\n'));
