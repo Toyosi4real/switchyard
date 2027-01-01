@@ -124,7 +124,7 @@ export function TaskView({ task, project, tasks, live, dropped, clashes, sandbox
       <div className="panel" id="panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === 'changes' && <Changes task={task} step={live.findLast((a) => a.taskId === task.id)?.seq ?? 0} comments={comments} onComments={canDo('revise', task.status) ? setComments : null} />}
         {tab === 'activity' && <ActivityLog task={task} live={live} dropped={dropped} />}
-        {tab === 'check' && <CheckOutput task={task} sandboxed={sandboxed} />}
+        {tab === 'check' && <CheckOutput task={task} hosts={project.hosts ?? []} sandboxed={sandboxed} />}
       </div>
       {canDo('revise', task.status) && (
         <form className="reply" onKeyDown={sendWithEnter} onSubmit={(e) => { e.preventDefault(); if (feedback && busy === null) void act('revise', feedback); }}>
@@ -218,23 +218,25 @@ function ActivityLog({ task, live, dropped }: { task: Task; live: LoggedActivity
   );
 }
 
-function CheckOutput({ task, sandboxed }: { task: Task; sandboxed: boolean }) {
+function CheckOutput({ task, hosts, sandboxed }: { task: Task; /** What a check may reach now. A result knows what it could reach when it ran. */ hosts: string[]; sandboxed: boolean }) {
   const printed = useOutput(task.id, task.status === 'checking' || (task.status === 'merging' && task.note !== ON_TRAIN));
   const end = useFollow(printed);
   const [error, setError] = useState('');
   // While a merge is checked, that is what there is to see, and not how the change did on its own.
   const result = printed === null ? task.checkResult : null;
+  const reach = result ? result.hosts ?? [] : hosts;
   return (
     <div className="check">
       {task.check || result
         ? <p className={result ? (result.ok ? 'verdict good' : 'verdict bad') : 'verdict'}><strong>{result ? (result.ok ? 'Passed' : 'Failed') : 'Check'}</strong> <code>{task.check || 'The check'}</code> {result ? `${result.ok ? 'passed' : 'failed'} in ${(result.ms / 1000).toFixed(1)}s${result.where === 'merged' ? ', run on the merged result' : ''}` : task.status === 'checking' ? 'is running' : printed !== null ? 'is running on the merged result' : 'has not run yet'}</p>
         : <p className="verdict"><strong>No check</strong> Give a command that must succeed, and it runs on this work and again on the merged result.</p>}
+      {sandboxed && (task.check || result) && <p className="reach">Network {reach.length > 0 ? reach.map((host) => <code key={host}>{host}</code>) : 'none'}</p>}
       {canSetCheck(task.status) && <CheckCommand key={task.check} task={task} />}
       {task.check && task.status !== 'merged' && task.status !== 'discarded' && <FixRounds value={task.fixRounds ?? 0} onChange={(n) => void api.setFixRounds(task.id, n).then(() => setError(''), (e: Error) => setError(e.message))} />}
       {error && <p className="error" role="alert">{error}</p>}
       {printed !== null && <figure className="terminal" aria-busy="true"><figcaption>{task.check}</figcaption><pre>{printed || 'Nothing printed yet'}</pre><div ref={end} /></figure>}
       {result && <figure className="terminal"><figcaption>{task.check || 'check'}</figcaption><pre>{result.output || 'No output'}</pre></figure>}
-      <p className="quiet">{sandboxed ? 'Checks run without network access and cannot read the rest of your home folder.' : 'Checks are not isolated on this system. They run with your own permissions.'}</p>
+      <p className="quiet">{sandboxed ? 'Checks cannot read the rest of your home folder, and reach only the hosts listed in the settings of this project.' : 'Checks are not isolated on this system. They run with your own permissions.'}</p>
     </div>
   );
 }

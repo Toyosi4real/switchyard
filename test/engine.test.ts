@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -737,13 +739,13 @@ test('a check that runs too long is stopped, and the limit can be changed', asyn
   assert.match(done.checkResult!.output, /^started\nStopped after 0 seconds\. To allow more time, raise the limit in the settings of this project/);
   assert.ok(done.checkResult!.ms < 5000);
 
-  hurried.setCheckMinutes(project.id, 1);
+  hurried.setProject(project.id, { checkMinutes: 1 });
   store.update(task.id, { check: 'sleep 1; echo finished' });
   await hurried.act(task.id, 'recheck');
   assert.equal((await until(task.id, 'review')).checkResult!.output, 'finished', 'the project has a limit of its own');
-  for (const bad of [0, 0.5, 241, NaN]) assert.throws(() => hurried.setCheckMinutes(project.id, bad), /from 1 to 240 minutes/);
-  assert.throws(() => hurried.setCheckMinutes('nobody', 5), /Unknown project/);
-  hurried.setCheckMinutes(project.id, null);
+  for (const bad of [0, 0.5, 241, NaN]) assert.throws(() => hurried.setProject(project.id, { checkMinutes: bad }), /from 1 to 240 minutes/);
+  assert.throws(() => hurried.setProject('nobody', { checkMinutes: 5 }), /Unknown project/);
+  hurried.setProject(project.id, { checkMinutes: null });
   assert.deepEqual(store.project(project.id), project, 'and can go back to the usual one');
 
   assert.deepEqual([undefined, '', ' ', '1', '12.5', '240'].map(checkMinutes), [5, 5, 5, 1, 12.5, 240]);
@@ -944,6 +946,88 @@ test('checks are isolated but can use installed packages', { skip: !canSandbox }
   assert.equal(done.stats!.files, 1, 'the borrowed packages are not part of the change');
   await assert.rejects(fs.access(outside));
   await assert.rejects(fs.access(path.join(repo, 'node_modules/dep/x')));
+});
+
+test('a check reaches the hosts its project lists, and nothing else', { skip: !canSandbox }, async (t) => {
+  const { root, repo, store, dataDir, agent, project, until } = await setup(t);
+  // Only servers of this test are ever reached. The names are made up, and lead to them.
+  const serve = async (answer: string, tls?: { key: Buffer; cert: Buffer }): Promise<{ port: number; hits: () => number }> => {
+    let hits = 0;
+    const handler = (_: http.IncomingMessage, res: http.ServerResponse): void => { hits++; res.end(answer); };
+    const server = tls ? https.createServer(tls, handler) : http.createServer(handler);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    return { port: (server.address() as { port: number }).port, hits: () => hits };
+  };
+  const pem = (name: string): string => path.join(root, name);
+  execFileSync('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=secure.test', '-addext', 'subjectAltName=DNS:secure.test', '-keyout', pem('key.pem'), '-out', pem('cert.pem')], { stdio: 'ignore' });
+  const [fixtures, other, secure] = [await serve('a fixture'), await serve('private'), await serve('a secret fixture', { key: await fs.readFile(pem('key.pem')), cert: await fs.readFile(pem('cert.pem')) })];
+  await fs.copyFile(pem('cert.pem'), path.join(repo, 'cert.pem'));
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'certificate');
+
+  const engine = new Engine({ store, dataDir, agents: { claude: agent, demo: agent }, port: other.port, find: async () => [{ address: '127.0.0.1', family: 4 }] });
+  t.after(() => engine.shutdown());
+  agent.behaviour.net = write('a.txt', 'x\n');
+  const { id } = engine.addTask({ projectId: project.id, title: 'Uses the network', prompt: 'do it', agent: 'demo', model: 'net', check: 'true', budgetUsd: 1 });
+  await until(id, 'review');
+  const check = async (command: string) => { store.update(id, { check: command }); await engine.act(id, 'recheck'); return (await until(id, 'review')).checkResult!; };
+  const get = (url: string): string => `node -e "fetch('${url}').then(async (r) => { console.log(await r.text()); process.exit(r.ok ? 0 : 1); }, () => process.exit(1))"`;
+  const direct = (port: number): string => `node -e "require('net').connect(${port}, '127.0.0.1').on('connect', () => process.exit(0)).on('error', (e) => { console.log(e.code); process.exit(1); })"`;
+  const allow = (...hosts: string[]): void => engine.setProject(project.id, { hosts });
+  const allowed = `http://fixtures.test:${fixtures.port}/`;
+
+  const closed = await check(get(allowed));
+  assert.deepEqual([closed.ok, closed.hosts, fixtures.hits()], [false, undefined, 0], 'nothing is open until someone opens it');
+  allow(`fixtures.test:${fixtures.port}`, `secure.test:${secure.port}`);
+  const passed = await check(get(allowed));
+  assert.deepEqual([passed.ok, passed.output, passed.hosts], [true, 'a fixture', [`fixtures.test:${fixtures.port}`, `secure.test:${secure.port}`]]);
+  const curl = await check(`curl -sSf ${allowed}`);
+  assert.deepEqual([curl.ok, curl.output], [true, 'a fixture']);
+  const encrypted = await check(`NODE_EXTRA_CA_CERTS=cert.pem ${get(`https://secure.test:${secure.port}/`)}`);
+  assert.deepEqual([encrypted.ok, encrypted.output], [true, 'a secret fixture']);
+
+  const hits = fixtures.hits();
+  // The last of these is content with any answer, and ends well.
+  for (const command of [`curl -sSf http://other.test:${other.port}/`, `curl -sSf https://other.test:${other.port}/`, `curl -s http://other.test:${other.port}/`]) {
+    const refused = await check(command);
+    assert.equal(refused.ok, false);
+    assert.match(refused.output, new RegExp(`This check tried to reach other\\.test:${other.port}, which is not among the hosts it may reach, so it counts as failed\\. To allow it, add it in the settings of this project, then run the check again\\.$`));
+  }
+  // Going around the way out leads nowhere, and the rest of the sandbox is as closed as ever.
+  for (const around of [direct(fixtures.port), direct(other.port), `curl -sSf --noproxy '*' http://127.0.0.1:${fixtures.port}/`,
+    `node -e "require('net').createServer().listen(0, '127.0.0.1', () => process.exit(0)).on('error', () => process.exit(1))"`,
+    `node -e "require('dgram').createSocket('udp4').send('x', ${fixtures.port}, '127.0.0.1', (e) => process.exit(e ? 1 : 0))"`,
+    `touch '${path.join(root, 'outside.txt')}'`, `ls '${process.env.HOME}'`]) assert.equal((await check(around)).ok, false, around);
+  assert.deepEqual([fixtures.hits(), other.hits()], [hits, 0]);
+
+  // A service on this computer is spoken to directly, whatever its language, and is the only one that is.
+  allow(`localhost:${fixtures.port}`);
+  assert.equal((await check(`${direct(fixtures.port)} && ${get(`http://localhost:${fixtures.port}/`)}`)).output, 'a fixture');
+  assert.equal((await check(direct(secure.port))).ok, false);
+  assert.match((await check(get(`http://localhost:${other.port}/`))).output, new RegExp(`tried to reach localhost:${other.port}, which is not`));
+  assert.throws(() => allow(`localhost:${other.port}`), /is Switchyard itself/);
+  // The same from a list made before Switchyard listened there.
+  store.saveProject({ ...store.project(project.id)!, hosts: [`localhost:${other.port}`] });
+  assert.equal((await check(direct(other.port))).ok, false);
+  assert.equal(other.hits(), 0);
+
+  engine.setProject(project.id, { checkMinutes: 7 });
+  assert.deepEqual(store.project(project.id), { ...project, checkMinutes: 7, hosts: [`localhost:${other.port}`] }, 'one setting leaves the other alone');
+  engine.setProject(project.id, { checkMinutes: null, hosts: [] });
+  assert.deepEqual(store.project(project.id), project);
+
+  // A merge train checks the combination with the same access, and says so.
+  allow(`fixtures.test:${fixtures.port}`);
+  assert.equal((await check(get(allowed))).ok, true);
+  await fs.writeFile(path.join(repo, 'later.txt'), '');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'later');
+  const before = fixtures.hits();
+  const train = await engine.startTrain(project.id, [id]);
+  await engine.idle(project.id);
+  assert.equal(store.task(id)!.status, 'merged', store.task(id)!.note);
+  assert.deepEqual([store.train(train.id)!.hosts, fixtures.hits()], [[`fixtures.test:${fixtures.port}`], before + 1]);
 });
 
 test('the packages of a workspace are lent too, with those of the project itself taken from the change', async (t) => {

@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { MERGE_STOPPED, ON_TRAIN, conflictNote, duration, type AppEvent, type Status, type Task, type Train } from '../shared/types.ts';
 import { ClaudeAgent, claudeArgs, interpret } from '../server/agents/claude.ts';
+import { findOutside, openGate, readHosts } from '../server/gate.ts';
 import { gitProblem, gitVersion, parseHunks } from '../server/git.ts';
 import { createServer, isTrusted } from '../server/http.ts';
 import { isOurProcess, runCheck, settled } from '../server/process.ts';
@@ -622,6 +623,67 @@ test('a check finds the same Node and tools installed with Homebrew, but not the
   assert.ok(!dirs.includes(`${root}/private-tools`));
   assert.equal(new Set(dirs).size, dirs.length, 'no folder is searched twice');
   assert.equal((await run('node -p process.version')).output, process.version);
+});
+
+test('hosts are written one way, and what would open more than it says is refused', async () => {
+  assert.deepEqual(readHosts(['Registry.npmjs.org', ' https://registry.npmjs.org/left-pad ', '', 'example.com.', 'example.com:80', '10.0.0.7:8080', '127.0.0.1:5432', '[::1]:5432', 'localhost:5432', 'bücher.example', '[2001:DB8::1]:443']),
+    ['registry.npmjs.org', 'example.com', 'example.com:80', '10.0.0.7:8080', 'localhost:5432', 'xn--bcher-kva.example', '[2001:db8::1]:443']);
+  for (const bad of ['*.example.com', '*', 'two words', 'user@example.com', 'ftp://example.com', 'example.com:70000', 'https://', '-:x']) assert.throws(() => readHosts([bad]), /is not a host/, bad);
+  for (const every of ['localhost', '127.0.0.1', 'http://localhost/']) assert.throws(() => readHosts([every]), /needs a port, as in localhost:5432/, every);
+  // Other spellings of this computer. The numbers are 127.0.0.1 as well.
+  for (const here of ['127.0.0.2:80', '0.0.0.0:80', '[::]:80', '[::ffff:127.0.0.1]:80', 'app.localhost:80']) assert.throws(() => readHosts([here]), /is this computer/, here);
+  assert.deepEqual(readHosts(['2130706433:81', '0x7f.1:82']), ['localhost:81', 'localhost:82']);
+  assert.throws(() => readHosts(['example.com:0']), /from 1 to 65535/);
+  assert.throws(() => readHosts(['127.0.0.1:4317'], 4317), /is Switchyard itself/);
+  assert.throws(() => readHosts(Array.from({ length: 51 }, (_, i) => `h${i}.test`)), /at most 50/);
+  await assert.rejects(findOutside('localhost'), /leads back to this computer/, 'whatever name it goes by');
+});
+
+test('the way out of a check passes on only what is listed, and only for that check', async (t) => {
+  const asked: string[] = [];
+  const service = http.createServer((req, res) => {
+    let body = '';
+    req.setEncoding('utf8').on('data', (text) => { body += text; }).on('end', () => { asked.push(`${req.method} ${req.headers.host} ${req.url} ${body}`); res.writeHead(201, { 'x-kept': 'yes' }).end(JSON.stringify(req.headers)); });
+  });
+  await new Promise<void>((resolve) => service.listen(0, '127.0.0.1', resolve));
+  const { port } = service.address() as { port: number };
+  const looked: string[] = [];
+  const gate = await openGate([`fixtures.test:${port}`, 'web.test', 'localhost:9', 'gone.test'], { own: 9, find: async (host) => { looked.push(host); if (host === 'gone.test') throw new Error('gone.test was not found'); return [{ address: '127.0.0.1', family: 4 }]; } });
+  t.after(() => { gate.close(); service.close(); });
+  assert.equal(gate.ports.length, 1, 'the port of Switchyard stays closed even if it was listed before Switchyard moved there');
+  const key = `Basic ${Buffer.from(new URL(gate.env.HTTP_PROXY!).username + ':' + new URL(gate.env.HTTP_PROXY!).password).toString('base64')}`;
+  const ask = (url: string, over: http.RequestOptions = {}, body: string[] = []) => new Promise<{ status: number; text: string; headers: http.IncomingHttpHeaders }>((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: gate.ports[0], path: url, headers: { 'proxy-authorization': key }, ...over }, (res) => {
+      let text = '';
+      res.setEncoding('utf8').on('data', (more) => { text += more; }).on('end', () => resolve({ status: res.statusCode!, text, headers: res.headers }));
+    });
+    req.on('connect', (res, socket, head) => { socket.destroy(); resolve({ status: res.statusCode!, text: String(head), headers: res.headers }); });
+    req.on('error', reject);
+    for (const part of body) req.write(part);
+    req.end();
+  });
+  const got = await ask(`http://FIXTURES.test:${port}/a?b=c`, { headers: { 'proxy-authorization': key, host: 'elsewhere.test', connection: 'x-hop', 'x-hop': '1', 'x-end': '2' } });
+  assert.deepEqual([got.status, got.headers['x-kept'], asked.at(-1)], [201, 'yes', `GET FIXTURES.test:${port} /a?b=c `], 'the address decides where it goes, and is what the service is told');
+  const heard = JSON.parse(got.text) as Record<string, string>;
+  assert.deepEqual([heard['proxy-authorization'], heard['x-hop'], heard['x-end']], [undefined, undefined, '2']);
+  await ask(`http://fixtures.test:${port}/up`, { method: 'POST' }, ['one ', 'two']);
+  assert.equal(asked.at(-1), `POST fixtures.test:${port} /up one two`);
+  assert.equal((await ask(`fixtures.test:${port}`, { method: 'CONNECT' })).status, 200);
+
+  const count = asked.length;
+  looked.length = 0;
+  for (const [url, name] of [[`http://fixtures.test:${port + 1}/`, `fixtures.test:${port + 1}`], [`http://other.test:${port}/`, `other.test:${port}`], [`http://localhost:${port}/`, `localhost:${port}`], [`http://127.1:${port}/`, `localhost:${port}`], [`http://sub.web.test/`, 'sub.web.test'], ['http://web.test:81/', 'web.test:81'], ['http://localhost:9/', 'localhost:9']] as const) {
+    const no = await ask(url);
+    assert.deepEqual([no.status, no.text], [403, `This check may not reach ${name}\n`], url);
+  }
+  assert.equal((await ask('other.test:443', { method: 'CONNECT' })).status, 403);
+  assert.deepEqual([asked.length, looked], [count, []], 'nothing was asked of them, not even where they are');
+  assert.match(gate.refusal(), /^This check tried to reach fixtures\.test:\d+, other\.test:\d+, localhost:\d+, sub\.web\.test, web\.test:81, localhost:9, other\.test, which are not among the hosts it may reach, so it counts as failed\. To allow them, add them in the settings/);
+  assert.deepEqual([(await ask('http://gone.test/')).status, (await ask('http://gone.test/')).text], [502, 'gone.test was not found\n']);
+  assert.deepEqual([(await ask('/')).status, (await ask('http://a%20b/')).status], [400, 400]);
+  const wrong = { headers: { 'proxy-authorization': 'Basic bm86bm8=' } };
+  assert.deepEqual([(await ask(`http://fixtures.test:${port}/`, wrong)).status, (await ask(`fixtures.test:${port}`, { ...wrong, method: 'CONNECT' })).status], [407, 407]);
+  assert.equal(asked.length, count);
 });
 
 test('long check output keeps its end, says that the start is missing, and stays readable', async (t) => {

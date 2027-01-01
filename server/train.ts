@@ -96,14 +96,14 @@ export async function runTrain(c: TrainContext, id: string): Promise<void> {
         for (const command of train.checks) {
           const one = await c.check(command, c.scratch, signal);
           outputs.push(train.checks.length > 1 ? `$ ${command}\n${one.output}` : one.output);
-          result = { ok: one.ok, output: outputs.join('\n\n'), ms: result.ms + one.ms };
+          result = { ...one, output: outputs.join('\n\n'), ms: result.ms + one.ms };
           if (!one.ok) break;
         }
       } finally {
         await repo.removeWorktree(c.scratch);
       }
     }
-    save({ checking: [] });
+    save({ checking: [], hosts: result.hosts });
     if (interrupted()) return null;
     say(`The check ${result.ok ? 'passed' : 'failed'} on ${what}`, result.ok);
     return result;

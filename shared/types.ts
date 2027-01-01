@@ -13,9 +13,11 @@ export interface Project {
   target: string;
   /** How long a check may run here. Left out when the project follows the usual limit. */
   checkMinutes?: number;
+  /** The hosts a check may reach here, such as registry.npmjs.org or localhost:5432. Left out when it has no network at all. */
+  hosts?: string[];
 }
 
-export interface CheckResult { ok: boolean; output: string; ms: number; where: 'branch' | 'merged' }
+export interface CheckResult { ok: boolean; output: string; ms: number; where: 'branch' | 'merged'; /** The hosts it could reach when it ran. Left out when there were none. */ hosts?: string[] }
 export interface DiffStats { files: number; additions: number; deletions: number }
 
 export interface Task {
@@ -135,6 +137,8 @@ export interface Train {
   cars: TrainCar[];
   /** The commands run on every combination. */
   checks: string[];
+  /** The hosts the latest check could reach. */
+  hosts?: string[];
   /** The tasks whose combination is being checked right now. */
   checking: string[];
   /** One line on what is happening now. */

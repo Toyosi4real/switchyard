@@ -46,16 +46,21 @@ export function ProjectDialog({ onClose, onAdded }: { onClose(): void; onAdded(p
   );
 }
 
-export function ProjectSettingsDialog({ project, usual, onClose }: { project: Project; usual: number; onClose(): void }) {
+export function ProjectSettingsDialog({ project, usual, sandboxed, onClose }: { project: Project; usual: number; sandboxed: boolean; onClose(): void }) {
   const [minutes, setMinutes] = useState(String(project.checkMinutes ?? ''));
-  const { busy, error, submit } = useSubmit(async () => { await api.setCheckMinutes(project.id, minutes.trim() === '' ? null : Number(minutes)); onClose(); });
+  const [hosts, setHosts] = useState((project.hosts ?? []).join('\n'));
+  const { busy, error, submit } = useSubmit(async () => { await api.setProject(project.id, { checkMinutes: minutes.trim() === '' ? null : Number(minutes), hosts: hosts.split(/[\n,]/) }); onClose(); });
   return (
     <Dialog title={`Settings for ${project.name}`} intro={`${project.path}, merging into ${project.target}`} onClose={onClose}>
       <form onSubmit={submit}>
         <label>Time limit for a check, in minutes
           <input type="number" min={CHECK_LIMIT.min} max={CHECK_LIMIT.max} step="any" value={minutes} onChange={(e) => setMinutes(e.target.value)} placeholder={`${usual}, the usual limit`} aria-describedby="limit-help" />
         </label>
-        <p className="quiet" id="limit-help">A check that runs longer is stopped and counts as failed. Leave this empty to follow the usual limit. Checks that are already running keep the limit they started with.</p>
+        <p className="quiet" id="limit-help">A check that runs longer is stopped and counts as failed. Leave this empty to follow the usual limit. Checks that are already running keep the settings they started with.</p>
+        <label>Hosts a check may reach <span className="quiet">(one per line)</span>
+          <textarea className="hosts" rows={3} value={hosts} onChange={(e) => setHosts(e.target.value)} placeholder={'registry.npmjs.org\nlocalhost:5432'} spellCheck={false} autoCapitalize="off" aria-describedby="hosts-help" />
+        </label>
+        <p className="quiet" id="hosts-help">{sandboxed ? 'Everything else stays blocked. Code an agent wrote can send what it sees to any host listed here, so list only what your tests need. Without a port, a host is open on 80 and 443.' : 'Checks are not isolated on this system and can reach everything, whatever is listed here.'}</p>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="row end"><button type="button" onClick={onClose}>Cancel</button><button className="primary" disabled={busy}>Save</button></div>
       </form>

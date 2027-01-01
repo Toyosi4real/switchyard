@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { DemoAgent } from '../server/agents/demo.ts';
 import { Engine } from '../server/engine.ts';
+import { canSandbox } from '../server/process.ts';
 import { browserPath, openPage } from './browser.ts';
 import { git, hang, setup, write } from './helpers.ts';
 
@@ -281,6 +282,39 @@ test('a project is given a longer time limit for its checks, and goes back to th
   assert.equal(s.store.project(s.project.id)!.checkMinutes, 30);
   await save('');
   assert.equal(s.store.project(s.project.id)!.checkMinutes, undefined);
+  assert.deepEqual(page.errors, []);
+});
+
+test('the hosts a check may reach are listed in the settings and shown with each result', { ...options, skip: options.skip || (canSandbox ? false : 'checks are only isolated on macOS') }, async (t) => {
+  const s = await setup(t);
+  const task = s.add(write('a.txt', 'x\n'), { check: 'true' });
+  await s.until(task.id, 'review');
+  const page = await openPage(t, s, `#/${task.projectId.slice(0, 8)}/${task.id.slice(0, 8)}`);
+  const reach = (text: string): Promise<void> => page.until(`document.querySelector('.reach')?.innerText.replace(/\\s+/g, ' ') === '${text}'`);
+  await page.click('Check');
+  await reach('Network none');
+  const list = async (hosts: string): Promise<void> => {
+    await page.press('k', 'Meta');
+    await page.click('Settings for repo');
+    await page.until(`document.querySelector('dialog .hosts')`);
+    await page.run(`document.querySelector('dialog .hosts').select()`);
+    await page.type(hosts);
+    await page.click('Save');
+  };
+  await list('*.example.com');
+  await page.see('"*.example.com" is not a host. Write one as in registry.npmjs.org or localhost:5432, each by its full name.');
+  await page.press('Escape');
+  await list('https://Registry.npmjs.org/\nlocalhost:5432');
+  await page.until(`!document.querySelector('dialog')`);
+  assert.deepEqual(s.store.project(s.project.id)!.hosts, ['registry.npmjs.org', 'localhost:5432']);
+  // That result is from before.
+  await reach('Network none');
+  await s.engine.act(task.id, 'recheck');
+  await reach('Network registry.npmjs.org localhost:5432');
+  await s.until(task.id, 'review');
+  s.engine.setProject(s.project.id, { hosts: [] });
+  await page.see('passed in');
+  await reach('Network registry.npmjs.org localhost:5432');
   assert.deepEqual(page.errors, []);
 });
 

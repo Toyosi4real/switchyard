@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { CHECK_LIMIT, FIX_CHECK, FIX_LIMIT, canBoard, canDo, canSetCheck, conflictNote, isActive, isConflicted, trainOrder, FORCE, MERGE_STOPPED, ON_TRAIN, type Action, type AgentKind, type CheckResult, type Clash, type FileDiff, type NewTask, type Project, type Task, type Train } from '../shared/types.ts';
 import type { Agent, AgentOutcome } from './agents/agent.ts';
+import { openGate, readHosts, type Find, type Gate } from './gate.ts';
 import { GitError, Repo, type Worktree } from './git.ts';
 import { lendPackages, lentPackages, takeBackPackages } from './packages.ts';
-import { isOurProcess, killGroup, runCheck } from './process.ts';
+import { canSandbox, isOurProcess, killGroup, runCheck } from './process.ts';
 import { createSample, sampleTasks } from './sample.ts';
 import type { Store } from './store.ts';
 import { runTrain } from './train.ts';
@@ -38,7 +39,7 @@ function assertFixRounds(rounds: number): void {
 }
 const MARKER = /^(<{7}|>{7}) /m;
 
-export interface EngineOptions { store: Store; dataDir: string; agents: Record<AgentKind, Agent>; /** How long a check may run before it is stopped and counted as failed. */ checkMinutes?: number }
+export interface EngineOptions { store: Store; dataDir: string; agents: Record<AgentKind, Agent>; /** How long a check may run before it is stopped and counted as failed. */ checkMinutes?: number; /** The port Switchyard itself listens on, which no check may reach. */ port?: number; /** Finds the address of a host a check may reach. */ find?: Find }
 
 export class Engine {
   readonly #store: Store;
@@ -46,6 +47,8 @@ export class Engine {
   readonly #agents: Record<AgentKind, Agent>;
   /** The limit for projects that do not set their own. */
   readonly checkMinutes: number;
+  readonly #port: number | undefined;
+  readonly #find: Find | undefined;
   readonly #running = new Map<string, { controller: AbortController; done: Promise<void> }>();
   /** One merge at a time per project, so each is checked against the result of the last. */
   readonly #mergeQueues = new Map<string, Promise<unknown>>();
@@ -60,7 +63,9 @@ export class Engine {
   /** Stops checks on merged results, which belong to no single run. */
   readonly #closing = new AbortController();
 
-  constructor({ store, dataDir, agents, checkMinutes: minutes = CHECK_MINUTES }: EngineOptions) {
+  constructor({ store, dataDir, agents, checkMinutes: minutes = CHECK_MINUTES, port, find }: EngineOptions) {
+    this.#port = port;
+    this.#find = find;
     this.checkMinutes = minutes;
     this.#store = store;
     this.#dataDir = dataDir;
@@ -230,11 +235,21 @@ export class Engine {
     this.pump();
   }
 
-  /** How long a check may run in this project. Null goes back to the usual limit. A check already running keeps the one it started with. */
-  setCheckMinutes(projectId: string, minutes: number | null): void {
-    const { checkMinutes: _, ...project } = this.#store.project(projectId) ?? (() => { throw new UserError('Unknown project'); })();
-    if (minutes !== null && !(minutes >= CHECK_LIMIT.min && minutes <= CHECK_LIMIT.max)) throw new UserError(`A check can be given from ${CHECK_LIMIT.min} to ${CHECK_LIMIT.max} minutes`);
-    this.#store.saveProject(minutes === null ? project : { ...project, checkMinutes: minutes });
+  /**
+   * How long a check may run in this project, where null goes back to the usual limit, and which hosts it may reach.
+   * What is left out stays as it is. A check already running keeps what it started with.
+   */
+  setProject(projectId: string, { checkMinutes: minutes, hosts: typed }: { checkMinutes?: number | null; hosts?: string[] }): void {
+    const project = this.#store.project(projectId);
+    if (!project) throw new UserError('Unknown project');
+    if (typeof minutes === 'number' && !(minutes >= CHECK_LIMIT.min && minutes <= CHECK_LIMIT.max)) throw new UserError(`A check can be given from ${CHECK_LIMIT.min} to ${CHECK_LIMIT.max} minutes`);
+    if (minutes === null) delete project.checkMinutes; else if (minutes !== undefined) project.checkMinutes = minutes;
+    if (typed) {
+      let hosts: string[];
+      try { hosts = readHosts(typed, this.#port); } catch (error) { throw new UserError((error as Error).message); }
+      if (hosts.length > 0) project.hosts = hosts; else delete project.hosts;
+    }
+    this.#store.saveProject(project);
   }
 
   /** Correct the command that must succeed, which may have been mistyped or left out. Finished work is checked with it right away. */
@@ -389,15 +404,20 @@ export class Engine {
   }
 
   /** Dependencies are not in Git, so the project's own packages are lent to the check, read-only. */
-  async #check(command: string, cwd: string, project: Project, signal: AbortSignal, id = ''): Promise<{ ok: boolean; output: string; ms: number }> {
-    // Read now, because the limit may have been raised since this task or train set off.
-    const minutes = this.#store.project(project.id)?.checkMinutes ?? this.checkMinutes;
+  async #check(command: string, cwd: string, project: Project, signal: AbortSignal, id = ''): Promise<Omit<CheckResult, 'where'>> {
+    // Read now, because the settings may have been changed since this task or train set off.
+    const { checkMinutes: minutes = this.checkMinutes, hosts = [] } = this.#store.project(project.id) ?? project;
     const folders = await (await Repo.open(project.path)).packageFolders();
     const tmp = await fs.mkdtemp(path.join(this.#dataDir, 'check-'));
+    let gate: Gate | undefined;
     try {
+      // Without the sandbox nothing is closed, so there is nothing to open either.
+      if (canSandbox && hosts.length > 0) gate = await openGate(hosts, { own: this.#port, find: this.#find });
       const readable = await lendPackages(project.path, cwd, folders);
-      return await runCheck(command, { cwd, tmp, readable, timeoutMs: minutes * 60_000, timeoutHint: 'To allow more time, raise the limit in the settings of this project, then run the check again.', signal, mark: { text: path.basename(tmp), started: (pid) => writeFileSync(`${tmp}.pid`, String(pid)) }, watch: (read) => { if (id) this.#output.set(id, read); } });
+      const result = await runCheck(command, { cwd, tmp, readable, gate, timeoutMs: minutes * 60_000, timeoutHint: 'To allow more time, raise the limit in the settings of this project, then run the check again.', signal, mark: { text: path.basename(tmp), started: (pid) => writeFileSync(`${tmp}.pid`, String(pid)) }, watch: (read) => { if (id) this.#output.set(id, read); } });
+      return gate ? { ...result, hosts } : result;
     } finally {
+      gate?.close();
       this.#output.delete(id);
       await takeBackPackages(project.path, cwd, folders);
       await fs.rm(tmp, { recursive: true, force: true });

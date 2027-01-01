@@ -45,6 +45,7 @@ export function TrainPanel({ project, tasks, clashes, train, boarded, onBoard, o
     headline = live ? train!.doing || 'Getting ready' : train!.status === 'arrived' ? `Arrived. ${tally}.` : `${train!.note} ${tally[0]!.toUpperCase()}${tally.slice(1)}.`;
   }
 
+  const reach = (mode === 'boarding' ? project.hosts : train?.hosts) ?? [];
   return (
     <section className={`train ${mode}`} id="train" aria-label="Merge train">
       <header>
@@ -81,7 +82,7 @@ export function TrainPanel({ project, tasks, clashes, train, boarded, onBoard, o
           <li key={i} className={step.ok === null ? '' : step.ok ? 'good' : 'bad'}><Icon name={step.ok === null ? 'system' : step.ok ? 'done' : 'close'} /><span>{step.text}</span><time>{clock(step.at)}</time></li>
         ))}</ol>
       )}
-      {mode !== 'idle' && <p className="train-foot">{(mode === 'boarding' ? [...new Set(tasks.filter((t) => boarded.includes(t.id) && t.check).map((t) => t.check))] : train!.checks).map((c) => <code key={c}>{c}</code>)}{mode === 'boarding' || train!.checks.length ? ' runs on every combination in a scratch copy. ' : ''}{project.target} only moves to a combination that passed.</p>}
+      {mode !== 'idle' && <p className="train-foot">{(mode === 'boarding' ? [...new Set(tasks.filter((t) => boarded.includes(t.id) && t.check).map((t) => t.check))] : train!.checks).map((c) => <code key={c}>{c}</code>)}{mode === 'boarding' || train!.checks.length ? ` runs on every combination in a scratch copy${reach.length ? ` and can reach ${reach.join(', ')}` : ''}. ` : ''}{project.target} only moves to a combination that passed.</p>}
     </section>
   );
 }

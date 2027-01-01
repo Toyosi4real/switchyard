@@ -207,7 +207,7 @@ function Workspace({ state }: { state: AppState }) {
 
       {dialog === 'task' && <NewTaskDialog project={project} claude={state.claudeVersion !== null} previous={tasks.filter((t) => t.agent === 'claude').at(-1)} copy={copy} onClose={() => { setDialog(null); setCopy(null); }} onAdded={(t) => { setDialog(null); setCopy(null); setTaskId(t.id); }} />}
       {dialog === 'project' && <ProjectDialog onClose={() => setDialog(null)} onAdded={choose} />}
-      {dialog === 'settings' && <ProjectSettingsDialog project={project} usual={state.checkMinutes} onClose={() => setDialog(null)} />}
+      {dialog === 'settings' && <ProjectSettingsDialog project={project} usual={state.checkMinutes} sandboxed={state.sandboxed} onClose={() => setDialog(null)} />}
       {dialog === 'remove' && <RemoveProjectDialog project={project} tasks={tasks} onClose={() => setDialog(null)} />}
       {dialog === 'search' && <Palette tasks={state.tasks} projects={state.projects} project={project} onSelect={(t) => route.go(t.projectId, t.id)} onClose={() => setDialog(null)} commands={[
         { name: 'New task', icon: 'plus', run: () => setDialog('task') },

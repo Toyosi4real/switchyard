@@ -72,7 +72,7 @@ if (!claim) {
 }
 const store = opening(() => new Store(path.join(dataDir, 'switchyard.sqlite')));
 store.compact();
-const engine = new Engine({ store, dataDir: fs.realpathSync(dataDir), agents: { claude: new ClaudeAgent(), demo: new DemoAgent() }, checkMinutes: minutes });
+const engine = new Engine({ store, dataDir: fs.realpathSync(dataDir), agents: { claude: new ClaudeAgent(), demo: new DemoAgent() }, checkMinutes: minutes, port });
 const server = createServer({ store, engine, staticDir: path.join(root, 'dist'), claudeVersion: await claudeVersion() });
 
 server.on('error', (error: NodeJS.ErrnoException) => {
